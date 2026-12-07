@@ -9,6 +9,9 @@ project(
 option(CABLE_MPI "Build the MPI executable" OFF)
 option(CABLE_TESTS "Build CABLE tests" OFF)
 
+include(CMakePackageConfigHelpers)
+include(GNUInstallDirs)
+
 # Compiler flags are selected regardless of the type of build
 set(CABLE_Intel_Fortran_FLAGS -fp-model precise -g)
 set(CABLE_Intel_Fortran_FLAGS_DEBUG -O0 -traceback -fpe0)
@@ -203,10 +206,23 @@ if(CABLE_LIBRARY)
 
     message(STATUS "Build the library")
     install(TARGETS cable
-      EXPORT CABLEFortranTargets
+      EXPORT cableTargets
       LIBRARY DESTINATION lib
       INCLUDES DESTINATION include)
 
+    install(EXPORT cableTargets
+        FILE cableTargets.cmake
+        NAMESPACE cable::
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cable
+    )
+    configure_package_config_file(
+        cmake/cableConfig.cmake.in
+        ${CMAKE_CURRENT_BINARY_DIR}/cableConfig.cmake
+        INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cable
+    )
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cableConfig.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cable
+   )
     install(DIRECTORY ${CMAKE_Fortran_MODULE_DIRECTORY}/ TYPE INCLUDE)
 
 else()
