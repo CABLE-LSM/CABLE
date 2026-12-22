@@ -91,24 +91,13 @@ MODULE cable_mpimaster
   USE cable_checks_module, ONLY: constant_check_range, mass_balance, energy_balance, ranges
   USE cable_mpi_mod, ONLY: mpi_grp_t
   USE cable_timing_mod, ONLY: cable_timing_set_start_year
-  use cable_output_mod, only: cable_output_mod_init
   use cable_output_mod, only: cable_output_mod_end
-  use cable_output_mod, only: cable_output_register_output_variables
-  use cable_output_mod, only: cable_output_init_streams
   use cable_output_mod, only: cable_output_update
   use cable_output_mod, only: cable_output_write
-  use cable_output_mod, only: cable_output_write_parameters
   use cable_output_mod, only: cable_output_write_restart
-  use cable_output_mod, only: cable_output_config_t
-  use cable_output_mod, only: cable_output_variable_definition_t
-  use cable_output_mod, only: cable_output_grid_type
-  use cable_output_catalogue_mod, only: cable_output_catalogue_definitions
-  use cable_output_config_mod, only: cable_output_config_load
-  use cable_output_config_mod, only: cable_output_config_parse
+  use cable_output_setup_mod, only: cable_output_setup
   use cable_output_bindings_mod, only: cable_output_bindings
   use cable_output_bindings_casa_mod, only: cable_output_bindings_casa
-  use cable_timing_mod, only: cable_timing_date_string
-  use cable_error_handler_mod, only: cable_abort
   use cable_netcdf_mod, only: cable_netcdf_mod_init, cable_netcdf_mod_end
 
   IMPLICIT NONE
@@ -333,9 +322,6 @@ CONTAINS
 
     INTEGER :: count_bal = 0
     INTEGER :: nkend=0
-    type(cable_output_variable_definition_t), allocatable :: output_definitions(:)
-    type(cable_output_config_t) :: output_config
-    character(len=10) :: output_start_date, output_end_date
 
     INTEGER :: i,kk,m,np,ivt
     INTEGER, PARAMETER :: mloop = 30   ! CASA-CNP PreSpinup loops
@@ -463,38 +449,32 @@ CONTAINS
                   TRIM(cable_user%RunIden)//'_cable_out.nc'
               ENDIF
             ENDIF
-            ! Output set-up, identical to the serial driver (see the comments in
-            ! cable_serial.F90 and the developer guide). Only the master process
-            ! writes output; the workers send their results to it.
-            call cable_output_mod_init()
-            output_definitions = cable_output_catalogue_definitions([ &
-              cable_output_bindings( &
-                met, canopy, soil, ssnow, rad, veg, bal, rough, bgc, ranges, gw_params, landpt_global, patch, &
-                mvtype, mstype, dels, cable_user%gw_model, cable_user%POPLUC, calcsoilalbedo &
-              ), &
-              cable_output_bindings_casa(casaflux, casapool, casamet, ranges, l_casacnp, cable_user%POPLUC) &
-            ])
-            call cable_output_register_output_variables(output_definitions)
-            output_start_date = cable_timing_date_string(max(syear, CurYear), sdoy, 0, leaps)
-            ! kend spans the whole run, except when looping over several years of
-            ! forcing, where it is one year long and the last year comes from YearEnd.
-            if (cable_user%YearEnd > cable_user%YearStart) then
-              write(output_end_date, '(i4.4,"-12-31")') cable_user%YearEnd
-            else
-              output_end_date = cable_timing_date_string( &
-                max(syear, CurYear), sdoy, max(nint(kend * dels / 86400.0) - 1, 0), leaps)
-            end if
-            ! The output configuration file is required: it says which variables are
-            ! written, to which files and how often. It is checked as a whole, and any
-            ! problem stops the run here with a full list.
-            if (len_trim(filename%output_config) == 0) then
-              call cable_abort("No output configuration file was given. Set filename%output_config " // &
-                "in the &cable namelist to a YAML file (see the user guide, Output files).", __FILE__, __LINE__)
-            end if
-            output_config = cable_output_config_load( &
-              trim(filename%output_config), output_definitions, output_start_date, output_end_date)
-            call cable_output_init_streams(output_config, cable_output_grid_type(output%grid, metgrid), dels)
-            call cable_output_write_parameters(kstart, patch, landpt)
+            ! Set up the output files. The bindings say where the data of each output
+            ! variable lives in the model. The model state and settings are passed in
+            ! as arguments, so this call shows what the output system depends on.
+            call cable_output_setup( &
+              bindings=[ &
+                cable_output_bindings( &
+                  met, canopy, soil, ssnow, rad, veg, bal, rough, bgc, ranges, gw_params, landpt_global, patch, &
+                  mvtype, mstype, dels, cable_user%gw_model, cable_user%POPLUC, calcsoilalbedo &
+                ), &
+                cable_output_bindings_casa(casaflux, casapool, casamet, ranges, l_casacnp, cable_user%POPLUC) &
+              ], &
+              config_file_name=filename%output_config, &
+              output_grid=output%grid, &
+              met_grid=metgrid, &
+              start_year=max(syear, CurYear), &
+              start_day_of_year=sdoy, &
+              first_forcing_year=cable_user%YearStart, &
+              last_forcing_year=cable_user%YearEnd, &
+              time_step_count=kend, &
+              leap_years=leaps, &
+              dels=dels, &
+              first_time_step=kstart, &
+              patch=patch, &
+              landpt=landpt, &
+              log_unit=logn &
+            )
           ENDIF
 
           ssnow%otss_0 = ssnow%tgg(:,1)

@@ -106,24 +106,13 @@ USE cable_phys_constants_mod, ONLY : CSBOLTZ => SBOLTZ
        ncid_ta,         &
        ncid_wd,ncid_mask
    USE cable_checks_module, ONLY: constant_check_range, mass_balance, energy_balance, ranges
-  use cable_output_mod, only: cable_output_mod_init
   use cable_output_mod, only: cable_output_mod_end
-  use cable_output_mod, only: cable_output_register_output_variables
-  use cable_output_mod, only: cable_output_init_streams
   use cable_output_mod, only: cable_output_update
   use cable_output_mod, only: cable_output_write
-  use cable_output_mod, only: cable_output_write_parameters
   use cable_output_mod, only: cable_output_write_restart
-  use cable_output_mod, only: cable_output_config_t
-  use cable_output_mod, only: cable_output_variable_definition_t
-  use cable_output_mod, only: cable_output_grid_type
-  use cable_output_catalogue_mod, only: cable_output_catalogue_definitions
-  use cable_output_config_mod, only: cable_output_config_load
-  use cable_output_config_mod, only: cable_output_config_parse
+  use cable_output_setup_mod, only: cable_output_setup
   use cable_output_bindings_mod, only: cable_output_bindings
   use cable_output_bindings_casa_mod, only: cable_output_bindings_casa
-  use cable_timing_mod, only: cable_timing_date_string
-  use cable_error_handler_mod, only: cable_abort
   use cable_netcdf_mod, only: cable_netcdf_mod_init, cable_netcdf_mod_end
   USE cable_IO_vars_module, ONLY: timeunits,calendar
    USE cable_cbm_module, ONLY : cbm
@@ -271,9 +260,6 @@ SUBROUTINE serialdrv(NRRRR, dels, koffset, kend, GSWP_MID, PLUME, CRU, site, mpi
   REAL,ALLOCATABLE, SAVE :: xk(:,:)
 
   INTEGER :: nkend=0
-  type(cable_output_variable_definition_t), allocatable :: output_definitions(:)
-  type(cable_output_config_t) :: output_config
-  character(len=10) :: output_start_date, output_end_date
   INTEGER :: count_bal = 0
 
   ! for landuse
@@ -438,48 +424,32 @@ SUBROUTINE serialdrv(NRRRR, dels, koffset, kend, GSWP_MID, PLUME, CRU, site, mpi
                     TRIM(cable_user%RunIden)//'_cable_out.nc'
               ENDIF
             ENDIF
-            ! Output set-up, in five steps (see the developer guide, "How the output
-            ! system works"):
-            ! 1. Prepare the output module's shared work areas.
-            call cable_output_mod_init()
-            ! 2. Describe every output variable: the catalogue says what each one
-            !    is, and the bindings say where its data lives in the model. The
-            !    model state and settings are passed in as arguments rather than
-            !    being looked up inside, so this call shows exactly what the
-            !    output system depends on.
-            output_definitions = cable_output_catalogue_definitions([ &
-              cable_output_bindings( &
-                met, canopy, soil, ssnow, rad, veg, bal, rough, bgc, ranges, gw_params, landpt_global, patch, &
-                mvtype, mstype, dels, cable_user%gw_model, cable_user%POPLUC, calcsoilalbedo &
-              ), &
-              cable_output_bindings_casa(casaflux, casapool, casamet, ranges, l_casacnp, cable_user%POPLUC) &
-            ])
-            call cable_output_register_output_variables(output_definitions)
-            ! 3. Work out the run's first and last dates. They are only used to
-            !    fill in {start_date} and {end_date} in names and attributes.
-            output_start_date = cable_timing_date_string(max(syear, CurYear), sdoy, 0, leaps)
-            ! kend spans the whole run, except when looping over several years of
-            ! forcing, where it is one year long and the last year comes from YearEnd.
-            if (cable_user%YearEnd > cable_user%YearStart) then
-              write(output_end_date, '(i4.4,"-12-31")') cable_user%YearEnd
-            else
-              output_end_date = cable_timing_date_string( &
-                max(syear, CurYear), sdoy, max(nint(kend * dels / 86400.0) - 1, 0), leaps)
-            end if
-            ! 4. Read the output configuration file, which says which variables are
-            !    written, to which files, how often and how they are averaged. It is
-            !    checked as a whole, and any problem stops the run here with a full list.
-            if (len_trim(filename%output_config) == 0) then
-              call cable_abort("No output configuration file was given. Set filename%output_config " // &
-                "in the &cable namelist to a YAML file (see the user guide, Output files).", __FILE__, __LINE__)
-            end if
-            output_config = cable_output_config_load( &
-              trim(filename%output_config), output_definitions, output_start_date, output_end_date)
-            ! 5. Create the output files. The grid type says whether they use the
-            !    compressed land-point layout or a lat/lon grid. Parameters
-            !    (values that do not change in time) are then written once.
-            call cable_output_init_streams(output_config, cable_output_grid_type(output%grid, metgrid), dels)
-            call cable_output_write_parameters(kstart, patch, landpt)
+            ! Set up the output files. The bindings say where the data of each output
+            ! variable lives in the model. The model state and settings are passed in
+            ! as arguments, so this call shows what the output system depends on.
+            call cable_output_setup( &
+              bindings=[ &
+                cable_output_bindings( &
+                  met, canopy, soil, ssnow, rad, veg, bal, rough, bgc, ranges, gw_params, landpt_global, patch, &
+                  mvtype, mstype, dels, cable_user%gw_model, cable_user%POPLUC, calcsoilalbedo &
+                ), &
+                cable_output_bindings_casa(casaflux, casapool, casamet, ranges, l_casacnp, cable_user%POPLUC) &
+              ], &
+              config_file_name=filename%output_config, &
+              output_grid=output%grid, &
+              met_grid=metgrid, &
+              start_year=max(syear, CurYear), &
+              start_day_of_year=sdoy, &
+              first_forcing_year=cable_user%YearStart, &
+              last_forcing_year=cable_user%YearEnd, &
+              time_step_count=kend, &
+              leap_years=leaps, &
+              dels=dels, &
+              first_time_step=kstart, &
+              patch=patch, &
+              landpt=landpt, &
+              log_unit=logn &
+            )
           ENDIF
 
           ssnow%otss_0 = ssnow%tgg(:,1)

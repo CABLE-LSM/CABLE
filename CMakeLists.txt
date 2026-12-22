@@ -387,6 +387,7 @@ else()
         src/offline/cable_cru_TRENDY.F90
         src/offline/cable_output_bindings.F90
         src/offline/cable_output_bindings_casa.F90
+        src/offline/cable_output_setup.F90
         src/offline/cable_driver_common.F90
         src/offline/cable_initialise.F90
         src/offline/cable_input.F90
