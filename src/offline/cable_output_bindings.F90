@@ -30,6 +30,8 @@ module cable_output_bindings_mod
   use cable_io_vars_module, only: patch_type
 
   use aggregator_mod, only: new_aggregator
+  use aggregator_mod, only: aggregator_int32_1d_t
+  use aggregator_mod, only: aggregator_real32_1d_t
 
   use cable_output_mod, only: cable_output_binding_t
 
@@ -55,8 +57,8 @@ contains
     type(bgc_pool_type), intent(inout) :: bgc
     type(ranges_type), intent(in) :: ranges
     type(gw_parameters_type), intent(inout) :: gw_params
-    type(land_type), intent(inout) :: landpt_global(:)
-    type(patch_type), intent(inout) :: patch(:)
+    type(land_type), intent(inout), target :: landpt_global(:)
+    type(patch_type), intent(inout), target :: patch(:)
     integer, intent(inout) :: mvtype
     integer, intent(inout) :: mstype
     real, intent(in) :: dels
@@ -64,6 +66,16 @@ contains
     logical, intent(in) :: use_popluc
     logical, intent(in) :: calculate_soil_albedo
     type(cable_output_binding_t), allocatable :: bindings(:)
+    type(aggregator_real32_1d_t) :: patch_fraction_aggregator
+    type(aggregator_int32_1d_t) :: active_patch_count_aggregator
+
+    ! These two values are single components of an array of structures, so they
+    ! are not next to each other in memory. Passing them to new_aggregator can
+    ! make the compiler pass a temporary copy, and the aggregator would then point
+    ! at memory that is freed straight away. Pointing at the model's own arrays
+    ! avoids the copy, and follows any later change to them.
+    patch_fraction_aggregator%source_data => patch(:)%frac
+    active_patch_count_aggregator%source_data => landpt_global(:)%nap
 
     ! One entry per catalogue variable, in catalogue order. Reading an entry:
     !   name=       the catalogue name this binding belongs to;
@@ -491,7 +503,7 @@ contains
       ), &
       cable_output_binding_t( &
         name="patchfrac", &
-        aggregator=new_aggregator(patch(:)%frac), &
+        aggregator=patch_fraction_aggregator, &
         range=ranges%patchfrac &
       ), &
       cable_output_binding_t( &
@@ -740,7 +752,7 @@ contains
       ), &
       cable_output_binding_t( &
         name="nap", &
-        aggregator=new_aggregator(landpt_global(:)%nap) &
+        aggregator=active_patch_count_aggregator &
       ), &
       cable_output_binding_t( &
         name="mvtype", &

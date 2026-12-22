@@ -58,6 +58,12 @@ contains
     real(kind=real32),   pointer :: write_buffer_real32_1d(:)
     real(kind=real32),   pointer :: write_buffer_real32_2d(:, :)
     real(kind=real32),   pointer :: write_buffer_real32_3d(:, :, :)
+
+    ! Contiguous copies of 1D source data for restart files. The data may be one component of an array of structures
+    ! (see aggregator_mod), which gfortran does not pass correctly to the procedures that write it.
+    integer(kind=int32), allocatable, target :: contiguous_int32_1d(:)
+    real(kind=real32),   allocatable, target :: contiguous_real32_1d(:)
+
 #ifdef ENFORCE_SINGLE_PRECISION
     real(kind=real32),   pointer :: write_buffer_real64_0d
     real(kind=real32),   pointer :: write_buffer_real64_1d(:)
@@ -120,7 +126,8 @@ contains
       end if
     type is (aggregator_int32_1d_t)
       if (restart_local) then
-        write_buffer_int32_1d => aggregator%source_data
+        contiguous_int32_1d = aggregator%source_data
+        write_buffer_int32_1d => contiguous_int32_1d
       else if (output_variable%reduction_method == "none") then
         write_buffer_int32_1d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
@@ -266,7 +273,8 @@ contains
       end if
     type is (aggregator_real32_1d_t)
       if (restart_local) then
-        write_buffer_real32_1d => aggregator%source_data
+        contiguous_real32_1d = aggregator%source_data
+        write_buffer_real32_1d => contiguous_real32_1d
       else if (output_variable%reduction_method == "none") then
         write_buffer_real32_1d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then

@@ -258,7 +258,9 @@ contains
     type is (aggregator_real32_0d_t)
       call check_range(output_variable%field_name, [aggregator%source_data], output_variable%range, time_index, met)
     type is (aggregator_real32_1d_t)
-      call check_range(output_variable%field_name, aggregator%source_data, output_variable%range, time_index, met)
+      ! The brackets pass a contiguous copy. The data may be one component of an array of structures (see
+      ! aggregator_mod), which gfortran does not pass correctly on its own.
+      call check_range(output_variable%field_name, (aggregator%source_data), output_variable%range, time_index, met)
     type is (aggregator_real32_2d_t)
       call check_range(output_variable%field_name, aggregator%source_data, output_variable%range, time_index, met)
     type is (aggregator_real32_3d_t)
