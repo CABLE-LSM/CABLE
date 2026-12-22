@@ -38,7 +38,7 @@ flowchart TD
   REG["Register the definitions<br/>checks shapes, ranges, duplicates"]
   FILE["Your YAML output configuration file"]
   PARSE["Parse the YAML with yaFyaml"]
-  EXPAND["Expand modules, then groups, then variables<br/>fill in the name templates and dates<br/>unavailable variable: skipped in a group,<br/>an error if named directly"]
+  EXPAND["Expand modules, then groups, then variables<br/>fill in the name templates and dates<br/>unavailable or updated too rarely:<br/>skipped in a group, an error if named directly"]
   CHECK{"Valid?"}
   ABORT["Stop and list every problem<br/>rule 1: NetCDF names unique in a stream<br/>rule 2: no duplicate variable in a stream<br/>plus reductions, frequencies, unknown names"]
   BUILD["Work out the output files<br/>one per stream, or one per variable<br/>every use gets its own aggregator"]
@@ -124,6 +124,7 @@ flowchart LR
 |---|---|
 | `src/util/output/output_catalogue.yaml` | The catalogue: what each variable is (name, shape, type, units, groups, restart name). |
 | `src/offline/cable_output_bindings*.F90` | Model state each name points at, unit conversion, valid range, availability. Generated once from the original definitions; edited by hand from now on. |
+| `src/offline/cable_output_setup.F90` | Runs the start-up steps above, for both the serial driver and the MPI master. |
 | `src/util/output/cable_output_catalogue.F90` | Joins the catalogue to the bindings. |
 | `src/util/output/cable_output_config.F90` | Reads the YAML, expands groups and modules, fills in templates, applies the rules. |
 | `documentation/main.py, catalogue_docs.py` | Build the user guide's variable catalogue page from the catalogue, the bindings and the valid ranges each time the documentation is built. |

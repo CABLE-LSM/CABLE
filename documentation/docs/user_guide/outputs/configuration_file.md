@@ -31,7 +31,7 @@ With `compression_level` above 0 (the default), the file is NetCDF-4 and each va
 
 ### Separate files
 
-With `separate_file_per_variable: true`, each variable goes to its own file, named after its NetCDF name with `.nc` added, in the directory part of `file_name`. The `file_name` itself is not used for a file. For example `file_name: out/unused.nc` with the NetCDF name template `{field_name}_{aggregation}` writes `out/GPP_mean.nc` and so on. NetCDF names used this way cannot contain `/`.
+With `separate_file_per_variable: true`, each variable goes to its own file, named after its NetCDF name with `.nc` added, in the directory part of `file_name`. The `file_name` itself is not used for a file. For example `file_name: out/unused.nc` with the NetCDF name template `{field_name}_{aggregation}` writes `out/GPP_mean.nc` and so on. NetCDF names used this way cannot contain `/`. Two streams can share a directory, but not a file: if both write `GPP`, give them different names, for example with `{frequency}` in `netcdf_name`.
 
 ## Variables
 
@@ -58,7 +58,9 @@ Asking for a variable the current model configuration cannot provide (for exampl
 
 The model value is sampled at each step the model updates it (every time step for most variables; a few are updated once a day, see the catalogue), and combined over the stream's period: `mean` is the average of the samples, `sum` their total, `max` and `min` the extremes, and `instant` the latest value. `instant` with `frequency: timestep` writes the model value as it is.
 
-A variable the model updates daily cannot be written to a stream with a finer frequency than daily.
+A variable the model updates daily cannot be written to a stream with a finer frequency than daily. Naming one there is an error; in a group or module it is left out, and the log says so.
+
+A whole number of model time steps must fit in the stream's period (3 hours for `3hrly`, a day for the longer ones). If not, the run stops at start-up.
 
 ### Reduction
 
@@ -71,7 +73,7 @@ CABLE stores most variables for each tile (patch) of each grid cell. The reducti
 | `first_tile_on_cell` | The value of the first tile of the cell. Suited to values that are the same on every tile, such as forcing. |
 | `dominant_tile` | The value of the tile with the largest area. If tiles are equal, the first of them. |
 
-Only variables defined per tile can be reduced. Scalars and variables on other dimensions (soil layers only, for example) must use `none`.
+Only variables defined per tile can be reduced. Scalars and variables on other dimensions (soil layers only, for example) must use `none` when listed by name. In a group or module the reduction only applies to the members that have tiles, and the others are written as they are.
 
 ### Parameters
 
@@ -92,7 +94,7 @@ modules:
     aggregation: sum
 ```
 
-Groups and modules take the same settings as a variable entry, and apply them to every variable they contain. A module contains groups, and the catalogue lists which group and module each variable belongs to. An unavailable member is simply left out of a group or module. Entries are additive: a variable that is reached by a group and also listed by name is written twice, so the two entries must be told apart (see the rules).
+Groups and modules take the same settings as a variable entry, and apply them to every variable they contain. A module contains groups, and the catalogue lists which group and module each variable belongs to. A member that is unavailable, or that the model updates less often than the stream is written, is left out of a group or module. Entries are additive: a variable that is reached by a group and also listed by name is written twice, so the two entries must be told apart (see the rules).
 
 Modules are expanded first, then groups, then variables, and variables appear in the file in that order, and within each in catalogue order.
 
@@ -112,7 +114,7 @@ The metadata of a stream cannot use `{field_name}`, `{aggregation}` or `{reducti
 
 ## Attributes in the file
 
-Each variable carries `units` and `long_name` from the catalogue, and a `cell_methods` attribute worked out from its aggregation and reduction, for example `area: mean time: mean`. These cannot be set in `metadata`. Attributes you give in `metadata` are added after them. `time` values are the middle of each write period, or the time of the step itself for `frequency: timestep`.
+Each variable carries `units` and `long_name` from the catalogue, and a `cell_methods` attribute worked out from its aggregation and reduction, for example `area: mean time: mean`. These, and the missing value attributes `_FillValue` and `missing_value`, cannot be set in `metadata`. Nor can the global attributes `Production`, `Source`, `CABLE_input_file` and `Output_averaging`. Attributes you give in `metadata` are added after them. `time` values are the middle of each write period, or the time of the step itself for `frequency: timestep`.
 
 ## Rules
 
@@ -121,4 +123,4 @@ Different entries are always additive: every entry adds variables to its stream.
 1. **A stream cannot contain two variables with the same NetCDF name** (after substitution). Writing a variable twice with different aggregations needs a `netcdf_name` that tells them apart, for example `"{field_name}_{aggregation}"`.
 2. **A stream cannot contain two identical variables**: the same variable with the same aggregation and reduction is a duplicate even if the NetCDF names differ.
 
-Other mistakes are also found when the model starts and reported together: unknown keys, unknown variables, groups, aggregations, reductions or frequencies, an undefined stream number, two streams writing the same file, a `compression_level` outside 0 to 9, a variable written more often than the model updates it, and attributes that clash with the ones set automatically.
+Other mistakes are also found when the model starts and reported together: unknown keys, unknown variables, groups, aggregations, reductions or frequencies, an undefined stream number, two streams writing the same file, a name longer than 256 characters, a NetCDF name that CABLE uses for a coordinate (`time`, `latitude`, `longitude`, `x`, `y`, `local_lat` or `local_lon`), a `compression_level` outside 0 to 9, a variable written more often than the model updates it, and attributes that clash with the ones set automatically.
