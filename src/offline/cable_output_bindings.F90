@@ -310,16 +310,6 @@ contains
         range=ranges%Tscrn &
       ), &
       cable_output_binding_t( &
-        name="Txx", &
-        aggregator=new_aggregator(canopy%tscrn), &
-        range=ranges%Tscrn &
-      ), &
-      cable_output_binding_t( &
-        name="Tnn", &
-        aggregator=new_aggregator(canopy%tscrn), &
-        range=ranges%Tscrn &
-      ), &
-      cable_output_binding_t( &
         name="Tmx", &
         aggregator=new_aggregator(canopy%tscrn_max_daily%aggregated_data), &
         range=ranges%Tscrn &

@@ -377,22 +377,6 @@ variables:
     metadata:
       units: "oC"
       long_name: "screen level air temperature"
-  - name: "Txx"
-    dimensions: [patch]
-    type: float
-    group: veg
-    module: biogeophysics
-    metadata:
-      units: "oC"
-      long_name: "max screen-level T in reporting period"
-  - name: "Tnn"
-    dimensions: [patch]
-    type: float
-    group: veg
-    module: biogeophysics
-    metadata:
-      units: "oC"
-      long_name: "min screen-level T in reporting period"
   - name: "Tmx"
     dimensions: [patch]
     type: float

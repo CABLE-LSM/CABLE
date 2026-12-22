@@ -137,6 +137,35 @@ variables:
 
 If the group had no `netcdf_name`, the file would be rejected at start-up: it would contain `Qle` twice (rule 1). If the variables were listed with `aggregation: sum` and a different name, it would be rejected for writing the same variable twice with the same settings (rule 2).
 
+## Highest and lowest temperature of the period
+
+The mean, highest and lowest screen-level temperature of each month. The last two take the place of the earlier `Txx` and `Tnn` variables: they are the same model variable, `Tscrn`, with a different aggregation, and here they keep the earlier names.
+
+```yaml
+streams:
+  1:
+    file_name: cable_temperature_monthly.nc
+    frequency: monthly
+
+variables:
+  - name: Tscrn
+    stream: 1
+    aggregation: mean
+    reduction: grid_cell_average
+
+  - name: Tscrn
+    stream: 1
+    aggregation: max
+    reduction: grid_cell_average
+    netcdf_name: Txx
+
+  - name: Tscrn
+    stream: 1
+    aggregation: min
+    reduction: grid_cell_average
+    netcdf_name: Tnn
+```
+
 ## Choosing how tiles are combined
 
 The same variable can be written with different reductions in one file. Here the area-weighted mean of the air temperature, and its value on the largest tile.

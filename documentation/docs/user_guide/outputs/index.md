@@ -49,6 +49,7 @@ The `output%met`, `output%flux`, ... group switches, the per-variable `output%<n
 | `output%averaging = 'all'` | `frequency: timestep` |
 | `output%averaging = 'daily'` or `'monthly'` | `frequency: daily` or `frequency: monthly` |
 | `output%averaging = 'user6'` and similar | not available. Use `frequency: 3hrly`, or another listed frequency. |
+| `Txx` and `Tnn` (from `output%veg` or `output%Tex`) | removed: list `Tscrn` with `aggregation: max` or `min` ([example](examples.md#highest-and-lowest-temperature-of-the-period)) |
 | `patchout%<name>`, `output%patch` | `reduction: none`, which keeps the individual tiles |
 | the default behaviour of a variable | Mostly `aggregation: mean` with `reduction: grid_cell_average`. Parameters were `instant` with the first tile of each cell. The catalogue page lists each variable. |
 

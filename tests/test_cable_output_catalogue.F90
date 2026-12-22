@@ -138,7 +138,7 @@ contains
       if (entry%has("restart_name")) restart_count = restart_count + 1
       if (entry%has("output")) restart_only_count = restart_only_count + 1
     end do
-    call check(entries%size() == 160, msg="expected 160 catalogue entries")
+    call check(entries%size() == 158, msg="expected 158 catalogue entries")
     call check(restart_count == 42, msg="expected 42 restart variables")
     call check(restart_only_count == 26, msg="expected 26 restart-only variables")
   end subroutine test_catalogue_entry_counts
