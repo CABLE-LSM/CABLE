@@ -31,6 +31,7 @@ module cable_netcdf_pio_mod
   use pio, only: pio_syncfile
   use pio, only: pio_def_dim
   use pio, only: pio_def_var
+  use pio, only: pio_def_var_deflate
   use pio, only: pio_put_att
   use pio, only: pio_get_att
   use pio, only: pio_put_var
@@ -367,12 +368,9 @@ contains
     integer, intent(in), optional :: deflate_level
     integer, allocatable :: dimids(:)
     integer :: i
+    integer :: shuffle_flag
     type(pio_var_desc_t) :: tmp
-    if (present(deflate_level)) then
-      if (deflate_level > 0) then
-        call cable_abort("Variable compression is not yet supported with ParallelIO: " // var_name, __FILE__, __LINE__)
-      end if
-    end if
+    ! A variable with no dimensions is a scalar, which is never compressed.
     if (.not. present(dim_names)) then
       call check_pio(pio_def_var(this%pio_file_desc, var_name, type_pio(type), tmp))
       return
@@ -382,6 +380,19 @@ contains
       call check_pio(pio_inq_dimid(this%pio_file_desc, dim_names(i), dimids(i)))
     end do
     call check_pio(pio_def_var(this%pio_file_desc, var_name, type_pio(type), dimids, tmp))
+
+    ! As in the nf90 implementation, compression is applied after the variable
+    ! exists, only if asked for, and needs a NetCDF-4 file.
+    if (present(deflate_level) .and. size(dimids) > 0) then
+      if (deflate_level > 0) then
+        shuffle_flag = 0
+        if (present(shuffle)) then
+          if (shuffle) shuffle_flag = 1
+        end if
+        ! Arguments: file, variable, shuffle on/off, deflate on (1), level.
+        call check_pio(pio_def_var_deflate(this%pio_file_desc, tmp, shuffle_flag, 1, deflate_level))
+      end if
+    end if
   end subroutine
 
   subroutine cable_netcdf_pio_file_put_att_global_string(this, att_name, att_value)

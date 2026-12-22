@@ -133,7 +133,7 @@ flowchart LR
 
 ## Things to know
 
-- A file is compressed only if its stream sets `compression_level` above 0; such files are NetCDF-4, others are classic. Compression is not yet supported with ParallelIO.
+- A file is compressed only if its stream sets `compression_level` above 0; such files are NetCDF-4, others are classic.
 - With `separate_file_per_variable`, each variable is written to `<netcdf_name>.nc` in the directory part of the stream's `file_name`.
 - Streams that end up with no variables produce no file.
 - The output% group switches, per-variable switches and patchout% switches no longer exist. `output%restart` and `output%grid` remain.

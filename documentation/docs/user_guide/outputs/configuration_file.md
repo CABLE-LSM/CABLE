@@ -27,7 +27,7 @@ A stream that no variable is sent to does not produce a file.
 
 ### File format and compression
 
-With `compression_level` above 0 (the default), the file is NetCDF-4 and each variable is compressed. With `0` the file is the classic NetCDF format, which cannot be compressed. Compression is not yet supported when writing with ParallelIO. Set `compression_level: 0` there.
+With `compression_level` above 0 (the default), the file is NetCDF-4 and each variable is compressed. With `0` the file is the classic NetCDF format, which cannot be compressed.
 
 ### Separate files
 

@@ -3,15 +3,21 @@
 ! (CSIRO) ABN 41 687 119 230.
 
 module test_cable_netcdf_compression
-  !! Tests for the shuffle and deflate options of `def_var` (nf90 implementation).
+  !! Tests for the shuffle and deflate options of `def_var` (nf90 and ParallelIO implementations).
   use fortuno_interface_mod, only: test_list_t
   use fortuno_interface_mod, only: test_case
+  use fortuno_interface_mod, only: test_suite
   use fortuno_interface_mod, only: check
+  use fortuno_interface_mod, only: num_ranks
+  use fortuno_interface_mod, only: this_rank
   use netcdf, only: nf90_open, nf90_close, nf90_inq_varid, nf90_inq_var_deflate, nf90_noerr, nf90_nowrite
   use cable_netcdf_mod, only: cable_netcdf_io_t
   use cable_netcdf_mod, only: cable_netcdf_file_t
+  use cable_netcdf_mod, only: cable_netcdf_decomp_t
   use cable_netcdf_mod, only: CABLE_NETCDF_FLOAT
   use cable_netcdf_mod, only: CABLE_NETCDF_IOTYPE_NETCDF4C
+  use cable_netcdf_fixtures_mod, only: test_case_pio
+  use cable_netcdf_fixtures_mod, only: io_handler_factory_interface
   use cable_netcdf_nf90_mod, only: cable_netcdf_nf90_io_t
   implicit none
   private
@@ -28,7 +34,10 @@ contains
     test_list = test_list_t([ &
       test_case("test_netcdf_compression_settings_are_applied", test_settings_are_applied), &
       test_case("test_netcdf_no_compression_by_default", test_no_compression_by_default), &
-      test_case("test_netcdf_compression_ignored_for_scalars", test_ignored_for_scalars) &
+      test_case("test_netcdf_compression_ignored_for_scalars", test_ignored_for_scalars), &
+      test_suite("parallel", test_list_t([ &
+        test_case_pio("test_netcdf_pio_compression", test_pio_compression) &
+      ])) &
     ])
   end function cable_netcdf_compression_test_list
 
@@ -95,5 +104,47 @@ contains
     call read_deflate_settings("scalar", shuffle, deflate, level)
     call check(deflate == 0, msg="scalars are not compressed")
   end subroutine test_ignored_for_scalars
+
+  subroutine test_pio_compression(io_handler_factory, pio_file_name)
+    !! Every rank writes its part of a compressed variable. The values and the settings are then read back.
+    procedure(io_handler_factory_interface) :: io_handler_factory
+    character(*), intent(in) :: pio_file_name
+    class(cable_netcdf_io_t), allocatable :: io_handler
+    class(cable_netcdf_file_t), allocatable :: file
+    class(cable_netcdf_decomp_t), allocatable :: decomp
+    integer, parameter :: length = 16
+    integer :: i, first, per_rank, ncid, varid, shuffle, deflate, level
+    integer, allocatable :: positions(:)
+    real, allocatable :: written(:), read_back(:)
+
+    per_rank = length / num_ranks()
+    first = this_rank() * per_rank + 1
+    positions = [(i, i = first, first + per_rank - 1)]
+    written = real(positions)
+    allocate(read_back(per_rank), source=0.0)
+
+    allocate(io_handler, source=io_handler_factory())
+    call io_handler%init()
+    allocate(decomp, source=io_handler%create_decomp(positions, [length], CABLE_NETCDF_FLOAT))
+    allocate(file, source=io_handler%create_file(pio_file_name, iotype=CABLE_NETCDF_IOTYPE_NETCDF4C))
+    call file%def_dims(["i"], [length])
+    call file%def_var("compressed", CABLE_NETCDF_FLOAT, ["i"], shuffle=.true., deflate_level=4)
+    call file%def_var("scalar", CABLE_NETCDF_FLOAT, shuffle=.true., deflate_level=4)
+    call file%end_def()
+    call file%write_darray("compressed", written, decomp)
+    call file%sync()
+    call file%read_darray("compressed", read_back, decomp)
+    call check(all(read_back == written), msg="values are unchanged by compression")
+    call file%close()
+    call io_handler%finalise()
+
+    ! Look at the finished file with the netCDF library itself. Every process does this, because a check
+    ! in an MPI test must be made by all of them.
+    call check(nf90_open(pio_file_name, nf90_nowrite, ncid) == nf90_noerr, msg="open the file")
+    call check(nf90_inq_varid(ncid, "compressed", varid) == nf90_noerr, msg="find the variable")
+    call check(nf90_inq_var_deflate(ncid, varid, shuffle, deflate, level) == nf90_noerr, msg="inquire deflate")
+    call check(shuffle == 1 .and. deflate == 1 .and. level == 4, msg="compression settings are applied")
+    call check(nf90_close(ncid) == nf90_noerr, msg="close the file")
+  end subroutine test_pio_compression
 
 end module test_cable_netcdf_compression
