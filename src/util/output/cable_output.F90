@@ -74,6 +74,10 @@ module cable_output_mod
 
   integer, parameter :: CABLE_OUTPUT_VAR_TYPE_UNDEFINED = -1
 
+  !> Longest file name, NetCDF variable name or template in an output configuration. It equals the longest name
+  !! the NetCDF library accepts.
+  integer, parameter, public :: CABLE_OUTPUT_CONFIG_LENGTH = 256
+
   !> List of allowed reduction methods for output variables.
   !! Please refer to [[cable_grid_reductions_mod]] for more details on grid reductions.
   character(32), parameter, public :: allowed_reduction_methods(4) = [character(32) :: &
@@ -150,7 +154,7 @@ module cable_output_mod
     character(64) :: field_name
       !* The name of the variable as used in the CABLE code. This name is used
       ! as the netCDF variable name when writing CABLE restart files.
-    character(64) :: netcdf_name = ""
+    character(CABLE_OUTPUT_CONFIG_LENGTH) :: netcdf_name = ""
       !* The name of the variable as it should appear in netCDF output files. If
       ! not specified, this defaults to `field_name`.
     character(64) :: accumulation_frequency = "timestep"
@@ -288,7 +292,6 @@ module cable_output_mod
       !! NetCDF variable attributes, e.g. `units` and `long_name`.
   end type
 
-  integer, parameter, public :: CABLE_OUTPUT_CONFIG_LENGTH = 256
   character(len=*), parameter, public :: CABLE_OUTPUT_DEFAULT_NETCDF_NAME = "{field_name}"
 
   type, public :: cable_output_stream_config_t
@@ -321,6 +324,9 @@ module cable_output_mod
   type, public :: cable_output_config_t
     type(cable_output_stream_config_t), allocatable :: streams(:)
     type(cable_output_variable_config_t), allocatable :: variables(:)
+    character(:), allocatable :: notes
+      !! Things the user may want to know that are not mistakes, such as group members that were
+      !! left out. One line per note, each starting with a newline. Empty if there are none.
   end type cable_output_config_t
 
   type, public :: cable_output_stream_t
@@ -358,6 +364,7 @@ module cable_output_mod
 
   public :: cable_output_restart_variable
   public :: cable_output_grid_type
+  public :: cable_output_file_name
 
   public cable_output_mod_init
   interface cable_output_mod_init
@@ -721,6 +728,27 @@ contains
     end if
   end function cable_output_grid_type
 
+  pure function cable_output_file_name(stream, netcdf_name) result(file_name)
+    !* The file that a variable called `netcdf_name` is written to in `stream`.
+    !
+    ! This is the only place where file names are worked out, so that the check
+    ! for clashing files and the creation of the files cannot disagree.
+    type(cable_output_stream_config_t), intent(in) :: stream
+    character(len=*), intent(in) :: netcdf_name
+    character(:), allocatable :: file_name
+    integer :: last_slash
+
+    if (stream%separate_file_per_variable) then
+      ! One file per variable: named after the variable, in the directory part of
+      ! the stream's file_name. `back=.true.` finds the last "/"; with no "/" the
+      ! directory is empty, meaning the current directory.
+      last_slash = index(trim(stream%file_name), "/", back=.true.)
+      file_name = stream%file_name(1:last_slash) // trim(netcdf_name) // ".nc"
+    else
+      file_name = trim(stream%file_name)
+    end if
+  end function cable_output_file_name
+
   pure function cell_methods(aggregation, reduction) result(text)
     !! The CF `cell_methods` attribute for a variable aggregated and reduced as given.
     character(*), intent(in) :: aggregation
@@ -752,7 +780,7 @@ contains
     !* Return the netCDF variable name, which defaults to `field_name` if not
     ! specified via `netcdf_name`.
     class(cable_output_variable_t), intent(in) :: this
-    character(64) :: netcdf_name
+    character(CABLE_OUTPUT_CONFIG_LENGTH) :: netcdf_name
     if (len_trim(this%netcdf_name) > 0) then
       netcdf_name = this%netcdf_name
     else

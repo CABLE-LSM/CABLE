@@ -135,7 +135,7 @@ contains
     type(cable_output_dim_t), allocatable :: required_dimensions(:), netcdf_dimensions(:)
     logical :: restart_local
     integer :: i, j
-    character(64) :: variable_name
+    character(CABLE_OUTPUT_CONFIG_LENGTH) :: variable_name
 
     restart_local = .false.
     if (present(restart)) restart_local = restart

@@ -37,6 +37,7 @@ contains
       test_case("test_streams_metadata_order_and_cell_methods", test_metadata_order_and_cell_methods), &
       test_case("test_streams_compression_settings_are_copied", test_compression_settings_are_copied), &
       test_case("test_streams_separate_file_per_variable", test_separate_file_per_variable), &
+      test_case("test_streams_keep_long_names", test_streams_keep_long_names), &
       test_case("test_streams_without_variables_make_no_file", test_streams_without_variables_make_no_file) &
     ])
   end function cable_output_streams_test_list
@@ -196,6 +197,22 @@ contains
     call check(size(streams(1)%output_variables) == 1, msg="one variable in each file")
     call check(streams(2)%compression_level == 3, msg="stream settings apply to every file")
   end subroutine test_separate_file_per_variable
+
+  subroutine test_streams_keep_long_names()
+    !! NetCDF names longer than the 64 characters of a field name reach the file whole.
+    type(cable_output_config_t) :: config
+    type(cable_output_stream_t), allocatable :: streams(:)
+    character(len=*), parameter :: long_name = repeat("n", 100)
+
+    config = configure( &
+      "streams:" // nl // "    1:" // nl // "        file_name: dir/unused.nc" // nl // "        frequency: daily" // nl // &
+      "        separate_file_per_variable: true" // nl // &
+      "variables:" // nl // "    - name: GPP" // nl // "      stream: 1" // nl // "      aggregation: mean" // nl // &
+      "      netcdf_name: " // long_name // nl)
+    streams = cable_output_build_streams(config, test_definitions(), "land")
+    call check(trim(streams(1)%output_variables(1)%netcdf_name) == long_name, msg="variable name is not cut")
+    call check(trim(streams(1)%file_name) == "dir/" // long_name // ".nc", msg="file name is not cut")
+  end subroutine test_streams_keep_long_names
 
   subroutine test_streams_without_variables_make_no_file()
     type(cable_output_config_t) :: config

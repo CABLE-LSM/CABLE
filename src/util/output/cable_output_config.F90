@@ -24,6 +24,7 @@ module cable_output_config_mod
   use cable_output_mod, only: cable_output_stream_config_t
   use cable_output_mod, only: cable_output_variable_config_t
   use cable_output_mod, only: cable_output_config_t
+  use cable_output_mod, only: cable_output_file_name
   use cable_output_mod, only: CABLE_OUTPUT_CONFIG_LENGTH
   use cable_output_mod, only: allowed_aggregation_methods
   use cable_output_mod, only: allowed_reduction_methods
@@ -60,9 +61,18 @@ module cable_output_config_mod
     "frequency", "start_date", "end_date" &
   ]
 
-  !> Attributes that are always written from the variable definition and so cannot be set in the file.
-  character(len=16), parameter :: reserved_attributes(4) = [character(len=16) :: &
-    "standard_name", "long_name", "units", "cell_methods" &
+  !> Variable attributes that CABLE always writes itself, and so cannot be set in the file.
+  character(len=16), parameter :: reserved_variable_attributes(6) = [character(len=16) :: &
+    "standard_name", "long_name", "units", "cell_methods", "_FillValue", "missing_value" &
+  ]
+  !> Global attributes that CABLE always writes itself, and so cannot be set in the file.
+  character(len=16), parameter :: reserved_global_attributes(4) = [character(len=16) :: &
+    "Production", "Source", "CABLE_input_file", "Output_averaging" &
+  ]
+  !> Names of the time and coordinate variables, which output variables cannot take. Some are only written for
+  !! one grid type, but they are reserved for all so that a configuration does not depend on the grid.
+  character(len=16), parameter :: reserved_netcdf_names(7) = [character(len=16) :: &
+    "time", "latitude", "longitude", "x", "y", "local_lat", "local_lon" &
   ]
 
 contains
@@ -120,11 +130,15 @@ contains
     type(cable_output_config_t) :: config
     type(cable_output_variable_config_t), allocatable :: uses(:)
     type(cable_yaml_node_t) :: streams_node
+    character(:), allocatable :: notes
     integer :: use_count
 
     ! `problems` starts empty and only ever grows: every check below appends a
     ! line and carries on, so one run reports every mistake in the file.
     problems = ""
+    ! `notes` grows in the same way, but holds remarks that do not stop the run.
+    notes = ""
+    config%notes = notes
     allocate(config%streams(0))
     ! `uses` is a growable buffer. It starts with room for 16 variable uses and
     ! doubles when full (see add_use); `use_count` is how many are filled.
@@ -151,17 +165,19 @@ contains
     end if
 
     ! Modules, then groups, then variables: this fixes the order of variables in the output files.
-    call add_specifications(root, "modules", config%streams, definitions, start_date, end_date, uses, use_count, problems)
-    call add_specifications(root, "groups", config%streams, definitions, start_date, end_date, uses, use_count, problems)
-    call add_specifications(root, "variables", config%streams, definitions, start_date, end_date, uses, use_count, problems)
+    call add_specifications(root, "modules", config%streams, definitions, start_date, end_date, uses, use_count, notes, problems)
+    call add_specifications(root, "groups", config%streams, definitions, start_date, end_date, uses, use_count, notes, problems)
+    call add_specifications(root, "variables", config%streams, definitions, start_date, end_date, uses, use_count, notes, problems)
+    config%notes = notes
 
     ! Trim the buffer down to the uses actually filled.
     allocate(config%variables(use_count))
     if (use_count > 0) config%variables = uses(1:use_count)
 
-    ! These two checks look across entries, so they run once everything has been
-    ! expanded: the two rules cannot be seen from a single entry.
+    ! These checks look across entries, so they run once everything has been
+    ! expanded: they cannot be made from a single entry.
     call check_streams_unique(config%streams, problems)
+    call check_files_unique(config, problems)
     call check_rules(config, problems)
   end function cable_output_config_build
 
@@ -220,7 +236,11 @@ contains
     ! file_name and frequency are the two required settings. require_scalar
     ! records the problem itself when one is missing or malformed, so the
     ! assignment is simply skipped in that case.
-    if (require_scalar(stream_node, "file_name", context, problems)) stream%file_name = stream_node%get_string("file_name")
+    if (require_scalar(stream_node, "file_name", context, problems)) then
+      text = stream_node%get_string("file_name")
+      call check_length(text, len(stream%file_name), context // ": file_name", problems)
+      stream%file_name = text
+    end if
     if (require_scalar(stream_node, "frequency", context, problems)) then
       ! Only the frequencies the timing code understands are accepted; there
       ! are no aliases, so a typo cannot silently become something else.
@@ -233,7 +253,11 @@ contains
     end if
     ! Optional settings keep the defaults set in the type unless the file
     ! gives a value.
-    if (stream_node%has("netcdf_name")) stream%netcdf_name = stream_node%get_string("netcdf_name")
+    if (stream_node%has("netcdf_name")) then
+      text = stream_node%get_string("netcdf_name")
+      call check_length(text, len(stream%netcdf_name), context // ": netcdf_name", problems)
+      stream%netcdf_name = text
+    end if
     if (stream_node%has("shuffle")) call read_logical(stream_node, "shuffle", context, stream%shuffle, problems)
     if (stream_node%has("separate_file_per_variable")) then
       call read_logical(stream_node, "separate_file_per_variable", context, stream%separate_file_per_variable, problems)
@@ -251,7 +275,8 @@ contains
     ! are the only substitutions offered here. The values sit in a named
     ! variable because gfortran can mis-pass an inline array constructor.
     substitution_values = [character(len=32) :: stream%frequency, start_date, end_date]
-    call read_metadata(stream_node, context, stream_substitution_names, substitution_values, stream%metadata, problems)
+    call read_metadata(stream_node, context, stream_substitution_names, substitution_values, reserved_global_attributes, &
+      stream%metadata, problems)
   end subroutine read_stream
 
   subroutine check_streams_unique(streams, problems)
@@ -269,8 +294,8 @@ contains
           problems = problems // new_line('a') // "  stream " // trim(number_text) // " is defined twice"
         end if
         ! Two streams writing the same file would overwrite each other. Streams
-        ! that write one file per variable are exempt: their file_name is only
-        ! used for its directory, so sharing it is harmless.
+        ! that write one file per variable are left to check_files_unique, because
+        ! their file_name is only used for its directory.
         if (len_trim(streams(first)%file_name) > 0 .and. streams(first)%file_name == streams(second)%file_name &
             .and. .not. (streams(first)%separate_file_per_variable .or. streams(second)%separate_file_per_variable)) then
           problems = problems // new_line('a') // "  streams " // stream_label(streams(first)) // " and " // &
@@ -280,9 +305,58 @@ contains
     end do
   end subroutine check_streams_unique
 
+  subroutine check_files_unique(config, problems)
+    !! No two streams may write to the same file when at least one of them writes one file per variable.
+    !!
+    !! The file names of such a stream depend on its variables, so this check needs the expanded
+    !! configuration. Clashes inside one stream are rule 1, and are found by check_rules.
+    type(cable_output_config_t), intent(in) :: config
+    character(:), allocatable, intent(inout) :: problems
+    integer :: first, second, first_stream, second_stream
+
+    do first = 1, size(config%variables)
+      if (.not. starts_file(config, first)) cycle
+      first_stream = find_stream(config%streams, config%variables(first)%stream_id)
+      associate (one => config%variables(first), one_stream => config%streams(first_stream))
+        if (one_stream%separate_file_per_variable) then
+          call check_length(cable_output_file_name(one_stream, one%netcdf_name), CABLE_OUTPUT_CONFIG_LENGTH, &
+            "stream " // stream_label(one_stream) // ": file name for " // trim(one%field_name), problems)
+        end if
+        ! Compare with every file that comes later, so each pair is seen once.
+        do second = first + 1, size(config%variables)
+          if (.not. starts_file(config, second)) cycle
+          second_stream = find_stream(config%streams, config%variables(second)%stream_id)
+          if (first_stream == second_stream) cycle
+          associate (other => config%variables(second), other_stream => config%streams(second_stream))
+            ! Two ordinary streams are compared in check_streams_unique.
+            if (.not. (one_stream%separate_file_per_variable .or. other_stream%separate_file_per_variable)) cycle
+            if (cable_output_file_name(one_stream, one%netcdf_name) == cable_output_file_name(other_stream, other%netcdf_name)) then
+              problems = problems // new_line('a') // "  streams " // stream_label(one_stream) // " and " // &
+                stream_label(other_stream) // " both write to file " // cable_output_file_name(one_stream, one%netcdf_name) // &
+                "; set netcdf_name or the directory in file_name to tell them apart"
+            end if
+          end associate
+        end do
+      end associate
+    end do
+  end subroutine check_files_unique
+
+  pure function starts_file(config, use_index) result(starts)
+    !! Whether the given variable use is the first one in its file. Counting only these gives each file once.
+    type(cable_output_config_t), intent(in) :: config
+    integer, intent(in) :: use_index
+    logical :: starts
+    integer :: stream_id, stream_index
+
+    stream_id = config%variables(use_index)%stream_id
+    stream_index = find_stream(config%streams, stream_id)
+    starts = config%streams(stream_index)%separate_file_per_variable .or. &
+      .not. any(config%variables(1:use_index - 1)%stream_id == stream_id)
+  end function starts_file
+
   ! ------------------------------------------------------------------ variables, groups and modules
 
-  subroutine add_specifications(root, section, streams, definitions, start_date, end_date, uses, use_count, problems)
+  subroutine add_specifications(root, section, streams, definitions, start_date, end_date, uses, use_count, notes, problems)
     !! Expand every entry of the `variables`, `groups` or `modules` section into variable uses.
     type(cable_yaml_node_t), intent(in) :: root
     character(len=*), intent(in) :: section
@@ -291,7 +365,7 @@ contains
     character(len=*), intent(in) :: start_date, end_date
     type(cable_output_variable_config_t), allocatable, intent(inout) :: uses(:)
     integer, intent(inout) :: use_count
-    character(:), allocatable, intent(inout) :: problems
+    character(:), allocatable, intent(inout) :: notes, problems
     type(cable_yaml_node_t) :: section_node, entry
     integer :: entry_index
 
@@ -308,12 +382,12 @@ contains
     do entry_index = 1, section_node%size()
       entry = section_node%at(entry_index)
       call add_specification(entry, section, entry_index, streams, definitions, start_date, end_date, &
-        uses, use_count, problems)
+        uses, use_count, notes, problems)
     end do
   end subroutine add_specifications
 
   subroutine add_specification(entry, section, entry_index, streams, definitions, start_date, end_date, &
-      uses, use_count, problems)
+      uses, use_count, notes, problems)
     type(cable_yaml_node_t), intent(in) :: entry
     character(len=*), intent(in) :: section
     integer, intent(in) :: entry_index
@@ -322,11 +396,11 @@ contains
     character(len=*), intent(in) :: start_date, end_date
     type(cable_output_variable_config_t), allocatable, intent(inout) :: uses(:)
     integer, intent(inout) :: use_count
-    character(:), allocatable, intent(inout) :: problems
+    character(:), allocatable, intent(inout) :: notes, problems
     character(len=16) :: index_text
-    character(:), allocatable :: context, name, aggregation, reduction, netcdf_name_template
+    character(:), allocatable :: context, name, aggregation, reduction, member_reduction, netcdf_name_template
     integer :: stream_id, stream_index, definition_index, member_count
-    logical :: named_directly
+    logical :: named_directly, has_name, has_stream, has_aggregation
 
     ! Until the entry's name is known, messages refer to it by position.
     write(index_text, '(i0)') entry_index
@@ -337,10 +411,13 @@ contains
     end if
     call check_keys(entry, specification_keys, context, problems)
     ! name, stream and aggregation must all be present. Without them there is
-    ! nothing more to check for this entry, so stop here; the `.and.` does not
-    ! short-circuit, so every missing key is still reported.
-    if (.not. (require_scalar(entry, "name", context, problems) .and. require_scalar(entry, "stream", context, problems) &
-        .and. require_scalar(entry, "aggregation", context, problems))) return
+    ! nothing more to check for this entry, so stop here. Each check is a
+    ! statement of its own because a compiler may skip the later parts of a
+    ! combined condition, and then only the first missing key would be reported.
+    has_name = require_scalar(entry, "name", context, problems)
+    has_stream = require_scalar(entry, "stream", context, problems)
+    has_aggregation = require_scalar(entry, "aggregation", context, problems)
+    if (.not. (has_name .and. has_stream .and. has_aggregation)) return
     ! From here on messages can use the entry's name, which is more useful.
     name = entry%get_string("name")
     context = section // " entry '" // name // "'"
@@ -388,9 +465,22 @@ contains
         end if
         cycle
       end if
+      member_reduction = reduction
+      if (.not. named_directly) then
+        ! Groups and modules also skip variables that the model updates less often than the stream is
+        ! written. The rest of the group is still useful, so this is a note and not a mistake.
+        if (is_written_too_often(definitions(definition_index), streams(stream_index))) then
+          notes = notes // new_line('a') // "  " // context // ": " // trim(definitions(definition_index)%field_name) // &
+            " is left out of stream " // stream_label(streams(stream_index)) // ", because it is only updated " // &
+            trim(definitions(definition_index)%native_frequency)
+          cycle
+        end if
+        ! A reduction combines tiles, so it does not concern the members that have none.
+        if (.not. has_tiles(definitions(definition_index))) member_reduction = "none"
+      end if
       ! A selected variable becomes one use in the entry's stream.
       member_count = member_count + 1
-      call add_use(entry, context, streams(stream_index), definitions(definition_index), aggregation, reduction, &
+      call add_use(entry, context, streams(stream_index), definitions(definition_index), aggregation, member_reduction, &
         netcdf_name_template, start_date, end_date, uses, use_count, problems)
     end do
 
@@ -415,7 +505,7 @@ contains
     character(:), allocatable, intent(inout) :: problems
     type(cable_output_variable_config_t) :: variable_use
     type(cable_output_variable_config_t), allocatable :: grown(:)
-    character(:), allocatable :: substitution_error, label
+    character(:), allocatable :: substitution_error, label, netcdf_name
     character(len=16), parameter :: names(6) = [character(len=16) :: &
       "field_name", "frequency", "aggregation", "reduction", "start_date", "end_date"]
     character(len=64) :: values(6)
@@ -434,7 +524,9 @@ contains
     ! each {name} in the template is replaced by the value at the same position.
     values = [character(len=64) :: trim(definition%field_name), trim(stream%frequency), aggregation, reduction, &
       start_date, end_date]
-    variable_use%netcdf_name = cable_output_substitute(netcdf_name_template, names, values, substitution_error)
+    netcdf_name = cable_output_substitute(netcdf_name_template, names, values, substitution_error)
+    call check_length(netcdf_name, len(variable_use%netcdf_name), label // ": netcdf_name", problems)
+    variable_use%netcdf_name = netcdf_name
     if (allocated(substitution_error)) then
       problems = problems // new_line('a') // "  " // label // ": netcdf_name: " // substitution_error
     end if
@@ -446,8 +538,12 @@ contains
         problems = problems // new_line('a') // "  " // label // ": netcdf_name '" // trim(variable_use%netcdf_name) // &
           "' must not be empty or contain '/'"
       end if
+      if (any(reserved_netcdf_names == netcdf_name)) then
+        problems = problems // new_line('a') // "  " // label // ": netcdf_name '" // netcdf_name // &
+          "' is used for a coordinate that CABLE writes to every file"
+      end if
     end if
-    call read_metadata(entry, label, names, values, variable_use%metadata, problems)
+    call read_metadata(entry, label, names, values, reserved_variable_attributes, variable_use%metadata, problems)
 
     ! Append to the growable buffer. When it is full, make one twice as big,
     ! copy the filled part across and swap it in, so appending stays cheap
@@ -468,39 +564,55 @@ contains
     type(cable_output_stream_config_t), intent(in) :: stream
     character(len=*), intent(in) :: reduction
     character(:), allocatable, intent(inout) :: problems
-    character(len=64) :: first_dimension
 
     ! Reductions collapse the per-tile dimension to one value per grid cell, so
     ! they only make sense for a variable that has one.
     if (reduction /= "none") then
-      if (.not. allocated(definition%data_shape)) then
-        problems = problems // new_line('a') // "  " // label // ": a scalar cannot be reduced"
-      else if (size(definition%data_shape) == 0) then
-        problems = problems // new_line('a') // "  " // label // ": a scalar cannot be reduced"
-      else
-        ! The tile dimension is always the first one, and its name starts with
-        ! "patch" (the code's older word for tile).
-        first_dimension = definition%data_shape(1)%name()
-        if (first_dimension(1:5) /= "patch") then
-          problems = problems // new_line('a') // "  " // label // ": only variables defined per tile can be reduced"
-        end if
+      if (.not. has_tiles(definition)) then
+        problems = problems // new_line('a') // "  " // label // ": only variables defined per tile can be reduced"
       end if
       ! Averaging whole numbers such as vegetation type has no meaning.
       if (reduction == "grid_cell_average" .and. definition%var_type == CABLE_NETCDF_INT) then
         problems = problems // new_line('a') // "  " // label // ": grid_cell_average is not defined for integer variables"
       end if
     end if
-    ! A file cannot be written more often than the model updates a variable.
-    ! Frequencies are ranked from finest to coarsest, so a stream whose rank is
-    ! lower than the variable's native rank is too fine. Parameters are
-    ! written once whatever the frequency, so they are exempt.
-    if (.not. definition%parameter .and. len_trim(stream%frequency) > 0) then
-      if (cable_output_frequency_rank(stream%frequency) < cable_output_frequency_rank(definition%native_frequency)) then
-        problems = problems // new_line('a') // "  " // label // ": the variable is only updated " // &
-          trim(definition%native_frequency) // ", so it cannot be written every " // trim(stream%frequency)
-      end if
+    if (is_written_too_often(definition, stream)) then
+      problems = problems // new_line('a') // "  " // label // ": the variable is only updated " // &
+        trim(definition%native_frequency) // ", so it cannot be written every " // trim(stream%frequency)
     end if
   end subroutine check_use_against_definition
+
+  pure function has_tiles(definition) result(tiled)
+    !! Whether the variable has one value per tile, and so can be reduced to one per grid cell.
+    type(cable_output_variable_definition_t), intent(in) :: definition
+    logical :: tiled
+    character(len=64) :: first_dimension
+
+    tiled = .false.
+    ! The conditions are nested because all parts of a combined one may be evaluated.
+    if (allocated(definition%data_shape)) then
+      if (size(definition%data_shape) > 0) then
+        ! The tile dimension is always the first one, and its name starts with
+        ! "patch" (the code's older word for tile).
+        first_dimension = definition%data_shape(1)%name()
+        tiled = first_dimension(1:5) == "patch"
+      end if
+    end if
+  end function has_tiles
+
+  pure function is_written_too_often(definition, stream) result(too_often)
+    !! Whether the stream is written more often than the model updates the variable.
+    type(cable_output_variable_definition_t), intent(in) :: definition
+    type(cable_output_stream_config_t), intent(in) :: stream
+    logical :: too_often
+
+    ! Frequencies are ranked from finest to coarsest, so a stream whose rank is
+    ! lower than the variable's native rank is too fine. Parameters are written
+    ! once whatever the frequency, so they are exempt. A stream without a valid
+    ! frequency is reported elsewhere.
+    too_often = .not. definition%parameter .and. len_trim(stream%frequency) > 0 .and. &
+      cable_output_frequency_rank(stream%frequency) < cable_output_frequency_rank(definition%native_frequency)
+  end function is_written_too_often
 
   ! ------------------------------------------------------------------ the two rules
 
@@ -620,12 +732,13 @@ contains
 
   ! ------------------------------------------------------------------ helpers
 
-  subroutine read_metadata(node, context, names, values, attributes, problems)
+  subroutine read_metadata(node, context, names, values, reserved, attributes, problems)
     !! The `metadata` mapping of `node` as attributes, with templates filled in.
     type(cable_yaml_node_t), intent(in) :: node
     character(len=*), intent(in) :: context
     character(len=*), intent(in) :: names(:)
     character(len=*), intent(in) :: values(:)
+    character(len=*), intent(in) :: reserved(:) !! Attributes that CABLE writes itself.
     type(cable_output_attribute_t), allocatable, intent(out) :: attributes(:)
     character(:), allocatable, intent(inout) :: problems
     type(cable_yaml_node_t) :: metadata, attribute_node
@@ -656,13 +769,13 @@ contains
     allocate(attributes(metadata%size()))
     do attribute_index = 1, metadata%size()
       attribute_node = metadata%at(attribute_index)
+      call check_length(attribute_node%key, len(attributes%name), context // ": metadata name", problems)
       attributes(attribute_index)%name = attribute_node%key
-      ! units, long_name, standard_name and cell_methods always come from
-      ! the variable definition, so letting the file set them would make two
-      ! sources disagree.
-      if (any(reserved_attributes == attribute_node%key)) then
+      ! Attributes such as units always come from CABLE itself, so letting the
+      ! file set them would make two sources disagree.
+      if (any(reserved == attribute_node%key)) then
         problems = problems // new_line('a') // "  " // context // ": metadata cannot set '" // attribute_node%key // &
-          "'; it is always taken from the variable definition"
+          "'; CABLE always writes it"
       end if
       ! An attribute is a single piece of text; a nested mapping cannot be
       ! written to a NetCDF attribute. `cycle` skips substitution for it.
@@ -675,6 +788,7 @@ contains
         problems = problems // new_line('a') // "  " // context // ": metadata '" // attribute_node%key // "': " // &
           substitution_error
       end if
+      call check_length(value, len(attributes%value), context // ": metadata '" // attribute_node%key // "'", problems)
       attributes(attribute_index)%value = value
     end do
   end subroutine read_metadata
@@ -697,6 +811,20 @@ contains
       end if
     end do
   end subroutine check_keys
+
+  subroutine check_length(text, longest, label, problems)
+    !! Report text that does not fit where it is stored. Fortran would otherwise cut it without a word.
+    character(len=*), intent(in) :: text
+    integer, intent(in) :: longest
+    character(len=*), intent(in) :: label
+    character(:), allocatable, intent(inout) :: problems
+    character(len=16) :: length_text
+
+    if (len_trim(text) <= longest) return
+    write(length_text, '(i0)') longest
+    problems = problems // new_line('a') // "  " // label // " is longer than " // trim(length_text) // " characters: '" // &
+      trim(text) // "'"
+  end subroutine check_length
 
   function require_scalar(node, key, context, problems) result(present_and_valid)
     !! True if `node` has `key` holding a single value; otherwise records a problem.

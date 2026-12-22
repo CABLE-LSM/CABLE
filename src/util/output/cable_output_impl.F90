@@ -386,7 +386,7 @@ contains
             stream_variables(1) = variable_from_use(config%variables(use_indexes(variable_index)), definitions)
             ! Each variable gets a file named after it, next to where file_name would be.
             streams(file_index) = stream_from_config(stream, grid_type, stream_variables, &
-              directory_of(stream%file_name) // trim(stream_variables(1)%get_netcdf_name()) // ".nc")
+              cable_output_file_name(stream, stream_variables(1)%get_netcdf_name()))
             deallocate(stream_variables)
           end do
         else
@@ -403,19 +403,6 @@ contains
     end do
 
   end function cable_output_impl_build_streams
-
-  pure function directory_of(path) result(directory)
-    !! The directory part of `path`, including the final `/`, or nothing if there is none.
-    character(len=*), intent(in) :: path
-    character(:), allocatable :: directory
-    integer :: last_slash
-
-    ! `back=.true.` finds the LAST "/". Keeping everything up to and including
-    ! it gives the directory; with no "/" the result is empty, meaning the
-    ! current directory.
-    last_slash = index(trim(path), "/", back=.true.)
-    directory = path(1:last_slash)
-  end function directory_of
 
   function variable_from_use(variable_use, definitions) result(output_variable)
     !! The output variable for one use of a definition in the configuration.

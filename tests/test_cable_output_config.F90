@@ -44,7 +44,13 @@ contains
       test_case("test_config_separate_files_use_dates", test_separate_files_use_dates), &
       test_case("test_config_stream_checks", test_stream_checks), &
       test_case("test_config_substitution", test_substitution), &
-      test_case("test_config_value_and_metadata_problems", test_value_and_metadata_problems) &
+      test_case("test_config_value_and_metadata_problems", test_value_and_metadata_problems), &
+      test_case("test_config_daily_member_of_a_group", test_daily_member_of_a_group), &
+      test_case("test_config_reduction_of_mixed_group", test_reduction_of_mixed_group), &
+      test_case("test_config_reports_all_missing_keys", test_reports_all_missing_keys), &
+      test_case("test_config_file_clashes", test_file_clashes), &
+      test_case("test_config_long_names", test_long_names), &
+      test_case("test_config_reserved_names", test_reserved_names) &
     ])
   end function cable_output_config_test_list
 
@@ -441,6 +447,167 @@ contains
       "      netcdf_name: ""dir/GPP""" // nl, problems)
     call check(mentions(problems, "must not be empty or contain '/'"), msg="slash in a NetCDF name: " // problems)
   end subroutine test_value_and_metadata_problems
+
+  function stream_text(number, file_name, frequency, separate) result(text)
+    !! One entry of the `streams` section.
+    character(len=*), intent(in) :: number, file_name, frequency
+    logical, intent(in), optional :: separate
+    character(:), allocatable :: text
+
+    text = "    " // number // ":" // nl // "        file_name: " // file_name // nl // "        frequency: " // frequency // nl
+    if (present(separate)) then
+      if (separate) text = text // "        separate_file_per_variable: true" // nl
+    end if
+  end function stream_text
+
+  function entry_text(name, stream, aggregation, extra) result(text)
+    !! One entry of the `variables`, `groups` or `modules` section.
+    character(len=*), intent(in) :: name, stream, aggregation
+    character(len=*), intent(in), optional :: extra !! One more `key: value` line.
+    character(:), allocatable :: text
+
+    text = "    - name: " // name // nl // "      stream: " // stream // nl // "      aggregation: " // aggregation // nl
+    if (present(extra)) text = text // "      " // extra // nl
+  end function entry_text
+
+  subroutine test_daily_member_of_a_group()
+    !! Tmx, updated daily, is left out of a group or module written more often, and a note says so.
+    type(cable_output_config_t) :: config
+    character(:), allocatable :: problems
+    character(len=8), parameter :: too_fine(2) = [character(len=8) :: "timestep", "3hrly"]
+    character(len=8), parameter :: coarse_enough(3) = [character(len=8) :: "daily", "monthly", "yearly"]
+    integer :: i
+
+    do i = 1, size(too_fine)
+      config = build("streams:" // nl // stream_text("1", "a.nc", trim(too_fine(i))) // &
+        "groups:" // nl // entry_text("veg", "1", "mean"), problems)
+      call check(len(problems) == 0, msg="not an error in a group: " // problems)
+      call check(size(config%variables) == 0, msg="Tmx is left out of the group at " // trim(too_fine(i)))
+      call check(mentions(config%notes, "Tmx is left out of stream 1"), msg="a note is made: " // config%notes)
+    end do
+    do i = 1, size(coarse_enough)
+      config = build("streams:" // nl // stream_text("1", "a.nc", trim(coarse_enough(i))) // &
+        "groups:" // nl // entry_text("veg", "1", "mean"), problems)
+      call check(len(problems) == 0, msg="valid: " // problems)
+      call check(names_of(config) == "Tmx", msg="Tmx is written at " // trim(coarse_enough(i)))
+      call check(len(config%notes) == 0, msg="nothing to note: " // config%notes)
+    end do
+
+    config = build("streams:" // nl // stream_text("1", "a.nc", "timestep") // &
+      "modules:" // nl // entry_text("biogeophysics", "1", "mean"), problems)
+    call check(len(problems) == 0, msg="not an error in a module: " // problems)
+    call check(names_of(config) == "evaporation,transpiration,Qle,Qh", msg="rest of the module: " // names_of(config))
+  end subroutine test_daily_member_of_a_group
+
+  subroutine test_reduction_of_mixed_group()
+    !! A reduction applies to the members of a group that have tiles; the others are written as they are.
+    type(cable_output_config_t) :: config
+    character(:), allocatable :: problems
+
+    config = build("streams:" // nl // stream_text("1", "a.nc", "daily") // &
+      "groups:" // nl // entry_text("params", "1", "instant", "reduction: first_tile_on_cell"), problems)
+    call check(len(problems) == 0, msg="params can be reduced as a group: " // problems)
+    call check(names_of(config) == "iveg,Area", msg="both members: " // names_of(config))
+    call check(trim(config%variables(1)%reduction) == "first_tile_on_cell", msg="iveg has tiles")
+    call check(trim(config%variables(2)%reduction) == "none", msg="Area has no tiles")
+
+    config = build("streams:" // nl // stream_text("1", "a.nc", "daily") // &
+      "groups:" // nl // entry_text("params", "1", "instant", "reduction: grid_cell_average"), problems)
+    call check(mentions(problems, "(iveg): grid_cell_average is not defined for integer"), msg="integers: " // problems)
+    call check(count_lines(problems) == 1, msg="only the integer is a problem: " // problems)
+  end subroutine test_reduction_of_mixed_group
+
+  subroutine test_reports_all_missing_keys()
+    type(cable_output_config_t) :: config
+    character(:), allocatable :: problems
+
+    config = build("streams:" // nl // stream_text("1", "a.nc", "daily") // &
+      "variables:" // nl // "    - reduction: none" // nl, problems)
+    call check(mentions(problems, "missing required key 'name'"), msg="name: " // problems)
+    call check(mentions(problems, "missing required key 'stream'"), msg="stream: " // problems)
+    call check(mentions(problems, "missing required key 'aggregation'"), msg="aggregation: " // problems)
+  end subroutine test_reports_all_missing_keys
+
+  subroutine test_file_clashes()
+    type(cable_output_config_t) :: config
+    character(:), allocatable :: problems
+    character(len=*), parameter :: unused = "out/unused.nc"
+
+    ! Two separate-file streams with the same directory and variable.
+    config = build("streams:" // nl // stream_text("1", unused, "daily", .true.) // stream_text("2", unused, "monthly", .true.) // &
+      "variables:" // nl // entry_text("GPP", "1", "mean") // entry_text("GPP", "2", "mean") // entry_text("Qle", "2", "mean"), &
+      problems)
+    call check(mentions(problems, "streams 1 and 2 both write to file out/GPP.nc"), msg="separate files: " // problems)
+    call check(count_lines(problems) == 1, msg="only GPP clashes: " // problems)
+
+    ! The same, told apart by name.
+    config = build("streams:" // nl // stream_text("1", unused, "daily", .true.) // stream_text("2", unused, "monthly", .true.) // &
+      "variables:" // nl // entry_text("GPP", "1", "mean", 'netcdf_name: "{field_name}_{frequency}"') // &
+      entry_text("GPP", "2", "mean", 'netcdf_name: "{field_name}_{frequency}"'), problems)
+    call check(len(problems) == 0, msg="names with the frequency are fine: " // problems)
+
+    ! The same, told apart by directory.
+    config = build("streams:" // nl // stream_text("1", unused, "daily", .true.) // &
+      stream_text("2", "other/unused.nc", "monthly", .true.) // &
+      "variables:" // nl // entry_text("GPP", "1", "mean") // entry_text("GPP", "2", "mean"), problems)
+    call check(len(problems) == 0, msg="different directories are fine: " // problems)
+
+    ! An ordinary stream that writes to the file of a separate-file stream, in either order. It is
+    ! reported once, however many variables the ordinary stream has.
+    config = build("streams:" // nl // stream_text("1", unused, "daily", .true.) // stream_text("2", "out/GPP.nc", "monthly") // &
+      "groups:" // nl // entry_text("energy_cycle", "2", "mean") // "variables:" // nl // entry_text("GPP", "1", "mean"), problems)
+    call check(mentions(problems, "both write to file out/GPP.nc"), msg="ordinary and separate: " // problems)
+    call check(count_lines(problems) == 1, msg="reported once: " // problems)
+
+    ! Sharing a directory without sharing a file is still allowed.
+    config = build("streams:" // nl // stream_text("1", unused, "daily", .true.) // stream_text("2", unused, "monthly") // &
+      "variables:" // nl // entry_text("GPP", "1", "mean") // entry_text("GPP", "2", "mean"), problems)
+    call check(len(problems) == 0, msg="no file in common: " // problems)
+  end subroutine test_file_clashes
+
+  subroutine test_long_names()
+    type(cable_output_config_t) :: config
+    character(:), allocatable :: problems
+    character(len=*), parameter :: long_name = repeat("n", 100)
+
+    ! Names that differ only after 64 characters are kept apart.
+    config = build("streams:" // nl // stream_text("1", "a.nc", "daily") // "variables:" // nl // &
+      entry_text("GPP", "1", "mean", "netcdf_name: " // long_name // "_a") // &
+      entry_text("GPP", "1", "max", "netcdf_name: " // long_name // "_b"), problems)
+    call check(len(problems) == 0, msg="100 characters are fine: " // problems)
+    call check(trim(config%variables(2)%netcdf_name) == long_name // "_b", msg="the whole name is kept")
+
+    ! Text that does not fit is reported, not cut.
+    config = build("streams:" // nl // stream_text("1", repeat("f", 300), "daily") // "variables:" // nl // &
+      entry_text("GPP", "1", "mean", "netcdf_name: " // repeat("n", 300)), problems)
+    call check(mentions(problems, "stream 1: file_name is longer than 256 characters"), msg="file name: " // problems)
+    call check(mentions(problems, "netcdf_name is longer than 256 characters"), msg="variable name: " // problems)
+
+    ! Each part fits, but the directory and the variable name together do not.
+    config = build("streams:" // nl // stream_text("1", repeat("d", 200) // "/a.nc", "daily", .true.) // "variables:" // nl // &
+      entry_text("GPP", "1", "mean", "netcdf_name: " // long_name), problems)
+    call check(mentions(problems, "file name for GPP is longer than 256 characters"), msg="whole path: " // problems)
+
+    config = build("streams:" // nl // stream_text("1", "a.nc", "daily") // "variables:" // nl // &
+      entry_text("GPP", "1", "mean", "metadata:" // nl // "        comment: " // repeat("c", 257)), problems)
+    call check(mentions(problems, "metadata 'comment' is longer than 256 characters"), msg="attribute: " // problems)
+  end subroutine test_long_names
+
+  subroutine test_reserved_names()
+    type(cable_output_config_t) :: config
+    character(:), allocatable :: problems
+
+    config = build("streams:" // nl // stream_text("1", "a.nc", "daily") // &
+      "        metadata:" // nl // "            Source: mine" // nl // "            title: allowed" // nl // &
+      "variables:" // nl // entry_text("GPP", "1", "mean", "netcdf_name: time") // &
+      entry_text("Qle", "1", "mean", "netcdf_name: latitude") // &
+      entry_text("Qh", "1", "mean", "metadata:" // nl // "        _FillValue: 0"), problems)
+    call check(mentions(problems, "netcdf_name 'time' is used for a coordinate"), msg="time: " // problems)
+    call check(mentions(problems, "netcdf_name 'latitude' is used for a coordinate"), msg="latitude: " // problems)
+    call check(mentions(problems, "metadata cannot set '_FillValue'"), msg="fill value: " // problems)
+    call check(mentions(problems, "metadata cannot set 'Source'"), msg="global attribute: " // problems)
+    call check(count_lines(problems) == 4, msg="nothing else is a problem: " // problems)
+  end subroutine test_reserved_names
 
   subroutine test_substitution()
     character(len=16), parameter :: names(2) = [character(len=16) :: "field_name", "frequency"]

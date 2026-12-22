@@ -48,7 +48,7 @@ contains
     class(cable_netcdf_decomp_t), pointer :: decomp
     integer :: i, ndims
     logical :: restart_local
-    character(128) :: variable_name
+    character(CABLE_OUTPUT_CONFIG_LENGTH) :: variable_name
 
     integer(kind=int32), pointer :: write_buffer_int32_0d
     integer(kind=int32), pointer :: write_buffer_int32_1d(:)
