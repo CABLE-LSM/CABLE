@@ -12,6 +12,7 @@ module test_cable_timing
   use cable_timing_mod, only: cable_timing_frequency_matches
   use cable_timing_mod, only: cable_timing_frequency_rank
   use cable_timing_mod, only: cable_timing_date_string
+  use cable_timing_mod, only: cable_timing_steps_fit_frequency
   use cable_timing_mod, only: cable_timing_set_start_year
   implicit none
   private
@@ -32,7 +33,8 @@ contains
       test_case("test_timing_monthly", test_monthly), &
       test_case("test_timing_yearly", test_yearly), &
       test_case("test_timing_frequency_rank", test_frequency_rank), &
-      test_case("test_timing_date_string", test_date_string) &
+      test_case("test_timing_date_string", test_date_string), &
+      test_case("test_timing_steps_fit_frequency", test_steps_fit_frequency) &
     ])
   end function cable_timing_test_list
 
@@ -101,5 +103,17 @@ contains
     call check(cable_timing_date_string(2000, 1, 365, .false.) == "2001-01-01", msg="a year has 365 days without leap years")
     call check(cable_timing_date_string(2002, 1, 16 * 365 + 4 - 1, .true.) == "2017-12-31", msg="16 years including leap days")
   end subroutine test_date_string
+
+  subroutine test_steps_fit_frequency()
+    call check(cable_timing_steps_fit_frequency(1800.0, "3hrly"), msg="half-hour steps fit in 3 hours")
+    call check(cable_timing_steps_fit_frequency(10800.0, "3hrly"), msg="a 3-hour step fits in 3 hours")
+    call check(.not. cable_timing_steps_fit_frequency(7200.0, "3hrly"), msg="2-hour steps do not fit in 3 hours")
+    call check(.not. cable_timing_steps_fit_frequency(21600.0, "3hrly"), msg="a 6-hour step is longer than 3 hours")
+    call check(cable_timing_steps_fit_frequency(21600.0, "daily"), msg="6-hour steps fit in a day")
+    call check(.not. cable_timing_steps_fit_frequency(18000.0, "monthly"), msg="5-hour steps do not fit in a day")
+    call check(.not. cable_timing_steps_fit_frequency(0.5, "daily"), msg="less than a second")
+    call check(.not. cable_timing_steps_fit_frequency(1800.5, "daily"), msg="not a whole number of seconds")
+    call check(cable_timing_steps_fit_frequency(7200.0, "timestep"), msg="every step can always be written")
+  end subroutine test_steps_fit_frequency
 
 end module test_cable_timing

@@ -12,6 +12,7 @@ submodule (cable_output_mod:cable_output_common_smod) cable_output_impl_smod
   use cable_netcdf_mod, only: CABLE_NETCDF_IOTYPE_CLASSIC
   use cable_netcdf_mod, only: CABLE_NETCDF_IOTYPE_NETCDF4C
   use cable_timing_mod, only: frequency_matches => cable_timing_frequency_matches
+  use cable_timing_mod, only: cable_timing_steps_fit_frequency
   use cable_array_utils_mod, only: array_eq
   implicit none
 
@@ -462,6 +463,7 @@ contains
     character(len=*), intent(in) :: grid_type
     real, intent(in) :: dels !! The current time step size in seconds.
     integer :: stream_index
+    character(len=16) :: step_text
 
     if (.not. allocated(registered_definitions)) then
       call cable_abort("Output variables must be registered before initialising output streams.", __FILE__, __LINE__)
@@ -470,6 +472,18 @@ contains
     ! First work out what the files will contain (no files yet), then create
     ! and define each of them.
     output_streams = cable_output_impl_build_streams(config, registered_definitions, grid_type)
+
+    ! The end of a period is found by counting time steps, so a whole number of
+    ! them must fit in it. This is checked for all files before any is created.
+    do stream_index = 1, size(output_streams)
+      if (.not. cable_timing_steps_fit_frequency(dels, output_streams(stream_index)%sampling_frequency)) then
+        write(step_text, '(f0.1)') dels
+        call cable_abort("Output file " // trim(output_streams(stream_index)%file_name) // " cannot be written " // &
+          trim(output_streams(stream_index)%sampling_frequency) // ": the model time step of " // trim(step_text) // &
+          " s does not divide that period into a whole number of steps.", __FILE__, __LINE__)
+      end if
+    end do
+
     do stream_index = 1, size(output_streams)
       call start_stream(output_streams(stream_index))
     end do

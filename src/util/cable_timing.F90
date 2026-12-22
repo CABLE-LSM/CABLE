@@ -12,6 +12,7 @@ module cable_timing_mod
 
   public :: cable_timing_frequency_matches
   public :: cable_timing_frequency_rank
+  public :: cable_timing_steps_fit_frequency
   public :: cable_timing_date_string
   public :: cable_timing_set_start_year
 
@@ -67,6 +68,33 @@ contains
       end if
     end do
   end function cable_timing_frequency_rank
+
+  pure function cable_timing_steps_fit_frequency(dels, frequency) result(fits)
+    !! Whether a whole number of time steps fits in one period of the given frequency.
+    !!
+    !! `cable_timing_frequency_matches` counts steps, so without this the periods would have the wrong length.
+    real, intent(in) :: dels !! Model time step in seconds
+    character(len=*), intent(in) :: frequency !! One of `cable_timing_frequencies`.
+    logical :: fits
+    integer :: seconds_per_period, whole_seconds
+
+    select case (trim(frequency))
+    case ('timestep')
+      fits = .true.
+      return
+    case ('3hrly')
+      seconds_per_period = 3 * seconds_per_hour
+    case default
+      ! Months and years are whole numbers of days, so what matters is that the steps fit in a day.
+      seconds_per_period = seconds_per_day
+    end select
+
+    ! The step must be a whole number of seconds, at least 1, that divides the period exactly.
+    fits = .false.
+    whole_seconds = nint(dels)
+    if (whole_seconds < 1 .or. abs(dels - real(whole_seconds)) > 0.0) return
+    fits = mod(seconds_per_period, whole_seconds) == 0
+  end function cable_timing_steps_fit_frequency
 
   function cable_timing_date_string(start_year, start_day_of_year, elapsed_days, leap_years) result(date)
     !! The date `elapsed_days` after the given day of the given year, as `YYYY-MM-DD`.
