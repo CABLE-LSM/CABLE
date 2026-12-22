@@ -72,11 +72,15 @@ contains
 
   subroutine run_test_cable_netcdf_nf90(this)
     class(test_case_cable_netcdf_nf90_t), intent(in) :: this
+    procedure(io_handler_factory_interface), pointer :: io_handler_factory
 
     call check(num_ranks() == 1, msg="NetCDF tests must be run with a single process.")
     if (check_failed()) return
 
-    call this%test(nf90_io_handler, nc_file_name)
+    ! Passed through a pointer because gfortran 13 rejects a function with an
+    ! allocatable result as the actual argument.
+    io_handler_factory => nf90_io_handler
+    call this%test(io_handler_factory, nc_file_name)
     call file_delete(nc_file_name)
 
   end subroutine run_test_cable_netcdf_nf90
@@ -96,6 +100,7 @@ contains
   subroutine run_test_pio(this)
     class(test_case_cable_netcdf_pio_t), intent(in) :: this
     type(mpi_grp_t) :: mpi_grp
+    procedure(io_handler_factory_interface), pointer :: io_handler_factory
 
 #ifdef SKIP_PIO_TESTS
     call skip()
@@ -106,7 +111,10 @@ contains
     call check(mpi_grp%comm_defined(), msg="MPI communicator must be defined for PIO tests")
     if (check_failed()) return
 
-    call this%test(pio_io_handler, nc_file_name)
+    ! Passed through a pointer because gfortran 13 rejects a function with an
+    ! allocatable result as the actual argument.
+    io_handler_factory => pio_io_handler
+    call this%test(io_handler_factory, nc_file_name)
     call file_delete(nc_file_name)
 
   end subroutine run_test_pio
