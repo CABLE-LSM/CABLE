@@ -36,9 +36,6 @@ function(cable_embed_text input_file module_name output_file)
             math(EXPR consumed "${newline_position} + 1")
         endif()
         math(EXPR position "${position} + ${consumed}")
-        # The line will sit inside a Fortran string in single quotes, where a
-        # single quote is written twice.
-        string(REPLACE "'" "''" line "${line}")
         string(LENGTH "${line}" line_length)
         # Inner loop: cut the line into pieces of at most `chunk_length`
         # characters, each becoming one Fortran statement that appends to `text`.
@@ -51,6 +48,10 @@ function(cable_embed_text input_file module_name output_file)
                 set(size ${left})
             endif()
             string(SUBSTRING "${line}" ${offset} ${size} chunk)
+            # The piece will sit inside a Fortran string in single quotes, where a
+            # single quote is written twice. This is done after cutting, so that a
+            # cut can never separate the two quotes of a pair.
+            string(REPLACE "'" "''" chunk "${chunk}")
             string(APPEND statements "    text = text // '${chunk}'\n")
             math(EXPR offset "${offset} + ${size}")
         endwhile()
