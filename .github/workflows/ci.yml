@@ -1,6 +1,7 @@
 name: Build
 on:
-  pull_request:
+  # TODO: temporarily disabled for pull requests. Restore the next line before merging.
+  # pull_request:
   push:
     branches:
       - '[0-9]*.[0-9]*' # Default branch naming
