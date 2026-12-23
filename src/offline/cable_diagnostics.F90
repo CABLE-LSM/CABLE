@@ -18,6 +18,8 @@ module cable_diagnostics_mod
   use cable_netcdf_mod, only: CABLE_NETCDF_FLOAT
 
   use aggregator_mod, only: new_aggregator
+  use aggregator_mod, only: aggregator_int32_1d_t
+  use aggregator_mod, only: aggregator_real32_1d_t
 
   use cable_common_module, only: cable_user
   use cable_common_module, only: gw_params
@@ -62,6 +64,17 @@ contains
     type(cable_output_dim_t) :: dim_plant_carbon
     type(cable_output_dim_t) :: dim_soil_carbon
     type(cable_output_dim_t) :: dim_land_global
+
+    type(aggregator_real32_1d_t) :: patch_fraction_aggregator
+    type(aggregator_int32_1d_t) :: active_patch_count_aggregator
+
+    ! These two values are single components of an array of structures, so they
+    ! are not next to each other in memory. Passing them to new_aggregator can
+    ! make the compiler pass a temporary copy, and the aggregator would then point
+    ! at memory that is freed straight away. Pointing at the model's own arrays
+    ! avoids the copy, and follows any later change to them.
+    patch_fraction_aggregator%source_data => patch(:)%frac
+    active_patch_count_aggregator%source_data => landpt_global(:)%nap
 
     dim_patch = cable_output_get_dimension("patch")
     dim_soil = cable_output_get_dimension("soil")
@@ -1366,7 +1379,7 @@ contains
         aggregation_method="point", &
         parameter=.true., &
         restart=.true., &
-        aggregator=new_aggregator(patch(:)%frac), &
+        aggregator=patch_fraction_aggregator, &
         metadata=[ &
           attribute("units", "-"), &
           attribute("long_name", "Fractional cover of vegetation patches") &
@@ -2169,7 +2182,7 @@ contains
         restart=.true., &
         distributed=.false., &
         aggregation_method="point", &
-        aggregator=new_aggregator(landpt_global(:)%nap), &
+        aggregator=active_patch_count_aggregator, &
         metadata=[ &
           attribute("units", ""), &
           attribute("long_name", "") &

@@ -57,6 +57,16 @@ contains
     real(kind=real32),   pointer :: write_buffer_real32_1d(:)
     real(kind=real32),   pointer :: write_buffer_real32_2d(:, :)
     real(kind=real32),   pointer :: write_buffer_real32_3d(:, :, :)
+
+    ! Contiguous copies of the source data for restart files. The data may be one component of an array of structures
+    ! (see aggregator_mod), which gfortran does not pass correctly to the procedures that write it.
+    integer(kind=int32), allocatable, target :: contiguous_int32_1d(:)
+    integer(kind=int32), allocatable, target :: contiguous_int32_2d(:, :)
+    integer(kind=int32), allocatable, target :: contiguous_int32_3d(:, :, :)
+    real(kind=real32),   allocatable, target :: contiguous_real32_1d(:)
+    real(kind=real32),   allocatable, target :: contiguous_real32_2d(:, :)
+    real(kind=real32),   allocatable, target :: contiguous_real32_3d(:, :, :)
+
 #ifdef ENFORCE_SINGLE_PRECISION
     real(kind=real32),   pointer :: write_buffer_real64_0d
     real(kind=real32),   pointer :: write_buffer_real64_1d(:)
@@ -67,6 +77,10 @@ contains
     real(kind=real64),   pointer :: write_buffer_real64_1d(:)
     real(kind=real64),   pointer :: write_buffer_real64_2d(:, :)
     real(kind=real64),   pointer :: write_buffer_real64_3d(:, :, :)
+    ! In single precision these are not needed, because the conversion makes a contiguous copy.
+    real(kind=real64),   allocatable, target :: contiguous_real64_1d(:)
+    real(kind=real64),   allocatable, target :: contiguous_real64_2d(:, :)
+    real(kind=real64),   allocatable, target :: contiguous_real64_3d(:, :, :)
 #endif
 
     decomp => null()
@@ -119,7 +133,8 @@ contains
       end if
     type is (aggregator_int32_1d_t)
       if (restart_local) then
-        write_buffer_int32_1d => aggregator%source_data
+        contiguous_int32_1d = aggregator%source_data
+        write_buffer_int32_1d => contiguous_int32_1d
       else if (output_variable%reduction_method == "none") then
         write_buffer_int32_1d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
@@ -154,7 +169,8 @@ contains
       end if
     type is (aggregator_int32_2d_t)
       if (restart_local) then
-        write_buffer_int32_2d => aggregator%source_data
+        contiguous_int32_2d = aggregator%source_data
+        write_buffer_int32_2d => contiguous_int32_2d
       else if (output_variable%reduction_method == "none") then
         write_buffer_int32_2d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
@@ -189,7 +205,8 @@ contains
       end if
     type is (aggregator_int32_3d_t)
       if (restart_local) then
-        write_buffer_int32_3d => aggregator%source_data
+        contiguous_int32_3d = aggregator%source_data
+        write_buffer_int32_3d => contiguous_int32_3d
       else if (output_variable%reduction_method == "none") then
         write_buffer_int32_3d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
@@ -244,7 +261,8 @@ contains
       end if
     type is (aggregator_real32_1d_t)
       if (restart_local) then
-        write_buffer_real32_1d => aggregator%source_data
+        contiguous_real32_1d = aggregator%source_data
+        write_buffer_real32_1d => contiguous_real32_1d
       else if (output_variable%reduction_method == "none") then
         write_buffer_real32_1d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
@@ -284,7 +302,8 @@ contains
       end if
     type is (aggregator_real32_2d_t)
       if (restart_local) then
-        write_buffer_real32_2d => aggregator%source_data
+        contiguous_real32_2d = aggregator%source_data
+        write_buffer_real32_2d => contiguous_real32_2d
       else if (output_variable%reduction_method == "none") then
         write_buffer_real32_2d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
@@ -324,7 +343,8 @@ contains
       end if
     type is (aggregator_real32_3d_t)
       if (restart_local) then
-        write_buffer_real32_3d => aggregator%source_data
+        contiguous_real32_3d = aggregator%source_data
+        write_buffer_real32_3d => contiguous_real32_3d
       else if (output_variable%reduction_method == "none") then
         write_buffer_real32_3d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
@@ -405,7 +425,8 @@ contains
         end if
         return
 #else
-        write_buffer_real64_1d => aggregator%source_data
+        contiguous_real64_1d = aggregator%source_data
+        write_buffer_real64_1d => contiguous_real64_1d
 #endif
       else if (output_variable%reduction_method == "none") then
         write_buffer_real64_1d => aggregator%aggregated_data
@@ -464,7 +485,8 @@ contains
         end if
         return
 #else
-        write_buffer_real64_2d => aggregator%source_data
+        contiguous_real64_2d = aggregator%source_data
+        write_buffer_real64_2d => contiguous_real64_2d
 #endif
       else if (output_variable%reduction_method == "none") then
         write_buffer_real64_2d => aggregator%aggregated_data
@@ -523,7 +545,8 @@ contains
         end if
         return
 #else
-        write_buffer_real64_3d => aggregator%source_data
+        contiguous_real64_3d = aggregator%source_data
+        write_buffer_real64_3d => contiguous_real64_3d
 #endif
       else if (output_variable%reduction_method == "none") then
         write_buffer_real64_3d => aggregator%aggregated_data

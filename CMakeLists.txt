@@ -432,6 +432,7 @@ else()
             tests/utils/file_utils.F90
             tests/testapp.F90
             tests/test_cable_netcdf.F90
+            tests/test_cable_output_pointers.F90
         )
         if(CABLE_MPI)
             target_sources(cable-tests PRIVATE tests/utils/fortuno_interface_mpi.F90)
