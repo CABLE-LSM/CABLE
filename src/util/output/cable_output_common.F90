@@ -246,6 +246,9 @@ contains
     type(met_type), intent(in), optional :: met
       !! The met_type instance containing the current meteorological conditions, used for error messages.
 
+    ! The source data may be one component of an array of structures (see aggregator_mod), which gfortran does not pass
+    ! correctly on its own. So every array is passed as a contiguous copy: `real(...)` makes one, and so do the brackets
+    ! around data that needs no conversion.
     select type (aggregator => output_variable%aggregator)
     type is (aggregator_int32_0d_t)
       call check_range(output_variable%field_name, [real(aggregator%source_data)], output_variable%range, time_index, met)
@@ -258,13 +261,11 @@ contains
     type is (aggregator_real32_0d_t)
       call check_range(output_variable%field_name, [aggregator%source_data], output_variable%range, time_index, met)
     type is (aggregator_real32_1d_t)
-      ! The brackets pass a contiguous copy. The data may be one component of an array of structures (see
-      ! aggregator_mod), which gfortran does not pass correctly on its own.
       call check_range(output_variable%field_name, (aggregator%source_data), output_variable%range, time_index, met)
     type is (aggregator_real32_2d_t)
-      call check_range(output_variable%field_name, aggregator%source_data, output_variable%range, time_index, met)
+      call check_range(output_variable%field_name, (aggregator%source_data), output_variable%range, time_index, met)
     type is (aggregator_real32_3d_t)
-      call check_range(output_variable%field_name, aggregator%source_data, output_variable%range, time_index, met)
+      call check_range(output_variable%field_name, (aggregator%source_data), output_variable%range, time_index, met)
     type is (aggregator_real64_0d_t)
       call check_range(output_variable%field_name, [real(aggregator%source_data)], output_variable%range, time_index, met)
     type is (aggregator_real64_1d_t)

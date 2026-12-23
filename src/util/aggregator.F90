@@ -28,7 +28,8 @@ module aggregator_mod
   ! instead, `aggregator%source_data => patch(:)%frac`, where `patch` has the
   ! `target` or `pointer` attribute. Because such data is not contiguous, copy it
   ! before passing it whole to another procedure: gfortran 13 otherwise reads the
-  ! wrong elements.
+  ! wrong elements. This applies to arrays of any rank. The range checks and the
+  ! writing of restart files in the output module already make this copy.
   !
   ! Aggregator instances can be represented using a polymorphic
   ! `aggregator_t` type or a concrete type corresponding to the data type and rank
