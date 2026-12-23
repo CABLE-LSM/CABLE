@@ -7,6 +7,10 @@
 # whenever <input_file> changes. Lines are split into short chunks so that they
 # stay within Fortran's free-form line length limits. The text is processed with
 # string(SUBSTRING) rather than lists, because it may contain semicolons.
+#
+# The function returns a string of fixed length, and each statement fills in its
+# own part of it. Appending the pieces one by one (`text = text // '...'`) gives
+# the same text, but gfortran then takes minutes to compile the file.
 function(cable_embed_text input_file module_name output_file)
     # Re-run CMake (and so regenerate the Fortran) whenever the text file changes.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input_file}")
@@ -18,6 +22,10 @@ function(cable_embed_text input_file module_name output_file)
     set(statements "")
     string(LENGTH "${text}" text_length)
     set(position 0)
+    # `filled` counts how many characters of the Fortran string have been set so
+    # far. Both CMake and Fortran count in bytes here, so the positions agree even
+    # if the text contains accented or other non-ASCII characters.
+    set(filled 0)
     # Outer loop: take the text one line at a time. `position` is how far
     # through the text we are. Substrings are used instead of splitting into a
     # CMake list, because a list would break the text at any semicolon in it.
@@ -38,7 +46,7 @@ function(cable_embed_text input_file module_name output_file)
         math(EXPR position "${position} + ${consumed}")
         string(LENGTH "${line}" line_length)
         # Inner loop: cut the line into pieces of at most `chunk_length`
-        # characters, each becoming one Fortran statement that appends to `text`.
+        # characters, each becoming one Fortran statement that fills part of `text`.
         set(offset 0)
         while(offset LESS line_length)
             math(EXPR left "${line_length} - ${offset}")
@@ -48,15 +56,20 @@ function(cable_embed_text input_file module_name output_file)
                 set(size ${left})
             endif()
             string(SUBSTRING "${line}" ${offset} ${size} chunk)
+            # Where this piece goes in `text`. This uses its length before quotes
+            # are doubled below, as a doubled quote is stored as one character.
+            math(EXPR first "${filled} + 1")
+            math(EXPR filled "${filled} + ${size}")
             # The piece will sit inside a Fortran string in single quotes, where a
             # single quote is written twice. This is done after cutting, so that a
             # cut can never separate the two quotes of a pair.
             string(REPLACE "'" "''" chunk "${chunk}")
-            string(APPEND statements "    text = text // '${chunk}'\n")
+            string(APPEND statements "    text(${first}:${filled}) = '${chunk}'\n")
             math(EXPR offset "${offset} + ${size}")
         endwhile()
-        # After the last piece of a line, append the line break itself.
-        string(APPEND statements "    text = text // new_line('a')\n")
+        # After the last piece of a line, add the line break itself.
+        math(EXPR filled "${filled} + 1")
+        string(APPEND statements "    text(${filled}:${filled}) = new_line('a')\n")
     endwhile()
     # Wrap the statements in a small module with one function returning the text.
     set(content
@@ -67,8 +80,7 @@ module ${module_name}
   public :: ${module_name}_get
 contains
   function ${module_name}_get() result(text)
-    character(:), allocatable :: text
-    text = ''
+    character(len=${filled}) :: text
 ${statements}  end function ${module_name}_get
 end module ${module_name}
 ")
