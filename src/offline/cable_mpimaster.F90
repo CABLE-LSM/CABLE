@@ -88,19 +88,16 @@ MODULE cable_mpimaster
   USE cable_IO_vars_module, ONLY : NO_CHECK
   USE casa_cable
   USE casa_inout_module
-  USE cable_checks_module, ONLY: constant_check_range, mass_balance, energy_balance
+  USE cable_checks_module, ONLY: constant_check_range, mass_balance, energy_balance, ranges
   USE cable_mpi_mod, ONLY: mpi_grp_t
   USE cable_timing_mod, ONLY: cable_timing_set_start_year
-  use cable_output_mod, only: cable_output_mod_init
   use cable_output_mod, only: cable_output_mod_end
-  use cable_output_mod, only: cable_output_register_output_variables
-  use cable_output_mod, only: cable_output_init_streams
   use cable_output_mod, only: cable_output_update
   use cable_output_mod, only: cable_output_write
-  use cable_output_mod, only: cable_output_write_parameters
   use cable_output_mod, only: cable_output_write_restart
-  use cable_diagnostics_mod, only: cable_diagnostics
-  use cable_diagnostics_casa_mod, only: cable_diagnostics_casa
+  use cable_output_setup_mod, only: cable_output_setup
+  use cable_output_bindings_mod, only: cable_output_bindings
+  use cable_output_bindings_casa_mod, only: cable_output_bindings_casa
   use cable_netcdf_mod, only: cable_netcdf_mod_init, cable_netcdf_mod_end
 
   IMPLICIT NONE
@@ -183,12 +180,14 @@ CONTAINS
          output,check,&
          patch_type,landpt,&
          timeunits, output, &
-         calendar, verbose, patch
+         calendar, verbose, patch, &
+         metgrid, landpt_global, syear, sdoy
     USE cable_common_module,  ONLY: ktau_gl, kend_gl, knode_gl, cable_user,     &
          cable_runtime, fileName,            &
          CurYear,    &
          l_landuse, &
          IS_LEAPYEAR, calcsoilalbedo,                &
+         gw_params, l_casacnp,                       &
          kwidth_gl
     USE casa_ncdf_module, ONLY: is_casa_time
     ! physical constants
@@ -435,7 +434,8 @@ CONTAINS
             CABLE_USER%POPLUC= .FALSE.
 
 
-          ! Open output file:
+          ! Default name for filename%out, which the POPLUC output still uses. The
+          ! output files themselves are named in the output configuration file.
           IF (.NOT.CASAONLY) THEN
             IF ( TRIM(filename%out) .EQ. '' ) THEN
               IF ( CABLE_USER%YEARSTART .GT. 0 ) THEN
@@ -449,13 +449,32 @@ CONTAINS
                   TRIM(cable_user%RunIden)//'_cable_out.nc'
               ENDIF
             ENDIF
-            call cable_output_mod_init()
-            call cable_output_register_output_variables([ &
-              cable_diagnostics(met, canopy, soil, ssnow, rad, veg, bal, rough, bgc, dels=dels), &
-              cable_diagnostics_casa(casaflux, casapool, casamet) &
-            ])
-            call cable_output_init_streams(dels)
-            call cable_output_write_parameters(kstart, patch, landpt)
+            ! Set up the output files. The bindings say where the data of each output
+            ! variable lives in the model. The model state and settings are passed in
+            ! as arguments, so this call shows what the output system depends on.
+            call cable_output_setup( &
+              bindings=[ &
+                cable_output_bindings( &
+                  met, canopy, soil, ssnow, rad, veg, bal, rough, bgc, ranges, gw_params, landpt_global, patch, &
+                  mvtype, mstype, dels, cable_user%gw_model, cable_user%POPLUC, calcsoilalbedo &
+                ), &
+                cable_output_bindings_casa(casaflux, casapool, casamet, ranges, l_casacnp, cable_user%POPLUC) &
+              ], &
+              config_file_name=filename%output_config, &
+              output_grid=output%grid, &
+              met_grid=metgrid, &
+              start_year=max(syear, CurYear), &
+              start_day_of_year=sdoy, &
+              first_forcing_year=cable_user%YearStart, &
+              last_forcing_year=cable_user%YearEnd, &
+              time_step_count=kend, &
+              leap_years=leaps, &
+              dels=dels, &
+              first_time_step=kstart, &
+              patch=patch, &
+              landpt=landpt, &
+              log_unit=logn &
+            )
           ENDIF
 
           ssnow%otss_0 = ssnow%tgg(:,1)
@@ -1241,7 +1260,7 @@ CONTAINS
 
     IF ( SpinConv .AND. .NOT. CASAONLY) THEN
       ! Report balance info to log file if verbose writing is requested:
-      IF(output%balances .AND. verbose) THEN
+      IF(verbose) THEN
         WRITE(logn, *)
         DO i = 1, mland
           WRITE(logn, '(A51,I7,1X,A11,E12.4,A6)')                              &

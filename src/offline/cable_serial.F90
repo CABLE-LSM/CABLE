@@ -77,10 +77,11 @@ MODULE cable_serial
        fixedCO2,output,check,&
        patch_type,landpt,&
        defaultLAI, sdoy, smoy, syear, timeunits, calendar, &
-       NO_CHECK, verbose, patch
+       NO_CHECK, verbose, patch, metgrid, landpt_global
   USE casa_ncdf_module, ONLY: is_casa_time
   USE cable_common_module,  ONLY: ktau_gl, kend_gl, knode_gl, cable_user,     &
        filename, myhome,            &
+       gw_params, calcsoilalbedo, l_casacnp, &
        CurYear,    &
        IS_LEAPYEAR, &
        l_landuse, &
@@ -104,17 +105,14 @@ USE cable_phys_constants_mod, ONLY : CSBOLTZ => SBOLTZ
        ncid_qa,         &
        ncid_ta,         &
        ncid_wd,ncid_mask
-   USE cable_checks_module, ONLY: constant_check_range, mass_balance, energy_balance
-  use cable_output_mod, only: cable_output_mod_init
+   USE cable_checks_module, ONLY: constant_check_range, mass_balance, energy_balance, ranges
   use cable_output_mod, only: cable_output_mod_end
-  use cable_output_mod, only: cable_output_register_output_variables
-  use cable_output_mod, only: cable_output_init_streams
   use cable_output_mod, only: cable_output_update
   use cable_output_mod, only: cable_output_write
-  use cable_output_mod, only: cable_output_write_parameters
   use cable_output_mod, only: cable_output_write_restart
-  use cable_diagnostics_mod, only: cable_diagnostics
-  use cable_diagnostics_casa_mod, only: cable_diagnostics_casa
+  use cable_output_setup_mod, only: cable_output_setup
+  use cable_output_bindings_mod, only: cable_output_bindings
+  use cable_output_bindings_casa_mod, only: cable_output_bindings_casa
   use cable_netcdf_mod, only: cable_netcdf_mod_init, cable_netcdf_mod_end
   USE cable_IO_vars_module, ONLY: timeunits,calendar
    USE cable_cbm_module, ONLY : cbm
@@ -411,7 +409,8 @@ SUBROUTINE serialdrv(NRRRR, dels, koffset, kend, GSWP_MID, PLUME, CRU, site, mpi
           IF ( CABLE_USER%POPLUC .AND. TRIM(CABLE_USER%POPLUC_RunType) .EQ. 'static') &
                CABLE_USER%POPLUC= .FALSE.
 
-          ! Open output file:
+          ! Default name for filename%out, which the POPLUC output still uses. The
+          ! output files themselves are named in the output configuration file.
           IF (.NOT.CASAONLY) THEN
             IF ( TRIM(filename%out) .EQ. '' ) THEN
               IF ( CABLE_USER%YEARSTART .GT. 0 ) THEN
@@ -425,13 +424,32 @@ SUBROUTINE serialdrv(NRRRR, dels, koffset, kend, GSWP_MID, PLUME, CRU, site, mpi
                     TRIM(cable_user%RunIden)//'_cable_out.nc'
               ENDIF
             ENDIF
-            call cable_output_mod_init()
-            call cable_output_register_output_variables([ &
-              cable_diagnostics(met, canopy, soil, ssnow, rad, veg, bal, rough, bgc, dels=dels), &
-              cable_diagnostics_casa(casaflux, casapool, casamet) &
-            ])
-            call cable_output_init_streams(dels)
-            call cable_output_write_parameters(kstart, patch, landpt)
+            ! Set up the output files. The bindings say where the data of each output
+            ! variable lives in the model. The model state and settings are passed in
+            ! as arguments, so this call shows what the output system depends on.
+            call cable_output_setup( &
+              bindings=[ &
+                cable_output_bindings( &
+                  met, canopy, soil, ssnow, rad, veg, bal, rough, bgc, ranges, gw_params, landpt_global, patch, &
+                  mvtype, mstype, dels, cable_user%gw_model, cable_user%POPLUC, calcsoilalbedo &
+                ), &
+                cable_output_bindings_casa(casaflux, casapool, casamet, ranges, l_casacnp, cable_user%POPLUC) &
+              ], &
+              config_file_name=filename%output_config, &
+              output_grid=output%grid, &
+              met_grid=metgrid, &
+              start_year=max(syear, CurYear), &
+              start_day_of_year=sdoy, &
+              first_forcing_year=cable_user%YearStart, &
+              last_forcing_year=cable_user%YearEnd, &
+              time_step_count=kend, &
+              leap_years=leaps, &
+              dels=dels, &
+              first_time_step=kstart, &
+              patch=patch, &
+              landpt=landpt, &
+              log_unit=logn &
+            )
           ENDIF
 
           ssnow%otss_0 = ssnow%tgg(:,1)
@@ -946,7 +964,7 @@ SUBROUTINE serialdrv(NRRRR, dels, koffset, kend, GSWP_MID, PLUME, CRU, site, mpi
 
   IF ( SpinConv .AND. .NOT. CASAONLY ) THEN
     ! Report balance info to log file if verbose writing is requested:
-    IF(output%balances .AND. verbose) THEN
+    IF(verbose) THEN
       WRITE(logn, *)
       DO i = 1, mland
         WRITE(logn, '(A51,I7,1X,A11,E12.4,A6)')                              &

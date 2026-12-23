@@ -28,7 +28,8 @@ submodule (cable_output_mod:cable_output_common_smod) cable_output_write_smod
   use cable_netcdf_mod, only: cable_netcdf_decomp_t
 
   use cable_grid_reductions_mod, only: grid_cell_average
-  use cable_grid_reductions_mod, only: first_patch_in_grid_cell
+  use cable_grid_reductions_mod, only: first_tile_on_cell
+  use cable_grid_reductions_mod, only: dominant_tile
 
   implicit none
 
@@ -47,7 +48,7 @@ contains
     class(cable_netcdf_decomp_t), pointer :: decomp
     integer :: i, ndims
     logical :: restart_local
-    character(128) :: variable_name
+    character(CABLE_OUTPUT_CONFIG_LENGTH) :: variable_name
 
     integer(kind=int32), pointer :: write_buffer_int32_0d
     integer(kind=int32), pointer :: write_buffer_int32_1d(:)
@@ -57,6 +58,16 @@ contains
     real(kind=real32),   pointer :: write_buffer_real32_1d(:)
     real(kind=real32),   pointer :: write_buffer_real32_2d(:, :)
     real(kind=real32),   pointer :: write_buffer_real32_3d(:, :, :)
+
+    ! Contiguous copies of the source data for restart files. The data may be one component of an array of structures
+    ! (see aggregator_mod), which gfortran does not pass correctly to the procedures that write it.
+    integer(kind=int32), allocatable, target :: contiguous_int32_1d(:)
+    integer(kind=int32), allocatable, target :: contiguous_int32_2d(:, :)
+    integer(kind=int32), allocatable, target :: contiguous_int32_3d(:, :, :)
+    real(kind=real32),   allocatable, target :: contiguous_real32_1d(:)
+    real(kind=real32),   allocatable, target :: contiguous_real32_2d(:, :)
+    real(kind=real32),   allocatable, target :: contiguous_real32_3d(:, :, :)
+
 #ifdef ENFORCE_SINGLE_PRECISION
     real(kind=real32),   pointer :: write_buffer_real64_0d
     real(kind=real32),   pointer :: write_buffer_real64_1d(:)
@@ -67,6 +78,10 @@ contains
     real(kind=real64),   pointer :: write_buffer_real64_1d(:)
     real(kind=real64),   pointer :: write_buffer_real64_2d(:, :)
     real(kind=real64),   pointer :: write_buffer_real64_3d(:, :, :)
+    ! In single precision these are not needed, because the conversion makes a contiguous copy.
+    real(kind=real64),   allocatable, target :: contiguous_real64_1d(:)
+    real(kind=real64),   allocatable, target :: contiguous_real64_2d(:, :)
+    real(kind=real64),   allocatable, target :: contiguous_real64_3d(:, :, :)
 #endif
 
     decomp => null()
@@ -119,17 +134,25 @@ contains
       end if
     type is (aggregator_int32_1d_t)
       if (restart_local) then
-        write_buffer_int32_1d => aggregator%source_data
+        contiguous_int32_1d = aggregator%source_data
+        write_buffer_int32_1d => contiguous_int32_1d
       else if (output_variable%reduction_method == "none") then
         write_buffer_int32_1d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
         call cable_abort("Reduction method grid_cell_average is not supported for integer variables", __FILE__, __LINE__)
-      else if (output_variable%reduction_method == "first_patch_in_grid_cell") then
+      else if (output_variable%reduction_method == "first_tile_on_cell") then
         call cable_output_reduction_buffers_associate(output_variable, write_buffer_int32_1d)
-        call first_patch_in_grid_cell( &
+        call first_tile_on_cell( &
               input_array=aggregator%aggregated_data, &
               output_array=write_buffer_int32_1d, &
               landpt=landpt)
+      else if (output_variable%reduction_method == "dominant_tile") then
+        call cable_output_reduction_buffers_associate(output_variable, write_buffer_int32_1d)
+        call dominant_tile( &
+              input_array=aggregator%aggregated_data, &
+              output_array=write_buffer_int32_1d, &
+              landpt=landpt, &
+              patch=patch)
       else
         call cable_abort("Invalid reduction method", __FILE__, __LINE__)
       end if
@@ -154,17 +177,25 @@ contains
       end if
     type is (aggregator_int32_2d_t)
       if (restart_local) then
-        write_buffer_int32_2d => aggregator%source_data
+        contiguous_int32_2d = aggregator%source_data
+        write_buffer_int32_2d => contiguous_int32_2d
       else if (output_variable%reduction_method == "none") then
         write_buffer_int32_2d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
         call cable_abort("Reduction method grid_cell_average is not supported for integer variables", __FILE__, __LINE__)
-      else if (output_variable%reduction_method == "first_patch_in_grid_cell") then
+      else if (output_variable%reduction_method == "first_tile_on_cell") then
         call cable_output_reduction_buffers_associate(output_variable, write_buffer_int32_2d)
-        call first_patch_in_grid_cell( &
+        call first_tile_on_cell( &
               input_array=aggregator%aggregated_data, &
               output_array=write_buffer_int32_2d, &
               landpt=landpt)
+      else if (output_variable%reduction_method == "dominant_tile") then
+        call cable_output_reduction_buffers_associate(output_variable, write_buffer_int32_2d)
+        call dominant_tile( &
+              input_array=aggregator%aggregated_data, &
+              output_array=write_buffer_int32_2d, &
+              landpt=landpt, &
+              patch=patch)
       else
         call cable_abort("Invalid reduction method", __FILE__, __LINE__)
       end if
@@ -189,17 +220,25 @@ contains
       end if
     type is (aggregator_int32_3d_t)
       if (restart_local) then
-        write_buffer_int32_3d => aggregator%source_data
+        contiguous_int32_3d = aggregator%source_data
+        write_buffer_int32_3d => contiguous_int32_3d
       else if (output_variable%reduction_method == "none") then
         write_buffer_int32_3d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
         call cable_abort("Reduction method grid_cell_average is not supported for integer variables", __FILE__, __LINE__)
-      else if (output_variable%reduction_method == "first_patch_in_grid_cell") then
+      else if (output_variable%reduction_method == "first_tile_on_cell") then
         call cable_output_reduction_buffers_associate(output_variable, write_buffer_int32_3d)
-        call first_patch_in_grid_cell( &
+        call first_tile_on_cell( &
               input_array=aggregator%aggregated_data, &
               output_array=write_buffer_int32_3d, &
               landpt=landpt)
+      else if (output_variable%reduction_method == "dominant_tile") then
+        call cable_output_reduction_buffers_associate(output_variable, write_buffer_int32_3d)
+        call dominant_tile( &
+              input_array=aggregator%aggregated_data, &
+              output_array=write_buffer_int32_3d, &
+              landpt=landpt, &
+              patch=patch)
       else
         call cable_abort("Invalid reduction method", __FILE__, __LINE__)
       end if
@@ -244,7 +283,8 @@ contains
       end if
     type is (aggregator_real32_1d_t)
       if (restart_local) then
-        write_buffer_real32_1d => aggregator%source_data
+        contiguous_real32_1d = aggregator%source_data
+        write_buffer_real32_1d => contiguous_real32_1d
       else if (output_variable%reduction_method == "none") then
         write_buffer_real32_1d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
@@ -254,12 +294,19 @@ contains
               output_array=write_buffer_real32_1d, &
               landpt=landpt, &
               patch=patch)
-      else if (output_variable%reduction_method == "first_patch_in_grid_cell") then
+      else if (output_variable%reduction_method == "first_tile_on_cell") then
         call cable_output_reduction_buffers_associate(output_variable, write_buffer_real32_1d)
-        call first_patch_in_grid_cell( &
+        call first_tile_on_cell( &
               input_array=aggregator%aggregated_data, &
               output_array=write_buffer_real32_1d, &
               landpt=landpt)
+      else if (output_variable%reduction_method == "dominant_tile") then
+        call cable_output_reduction_buffers_associate(output_variable, write_buffer_real32_1d)
+        call dominant_tile( &
+              input_array=aggregator%aggregated_data, &
+              output_array=write_buffer_real32_1d, &
+              landpt=landpt, &
+              patch=patch)
       else
         call cable_abort("Invalid reduction method", __FILE__, __LINE__)
       end if
@@ -284,7 +331,8 @@ contains
       end if
     type is (aggregator_real32_2d_t)
       if (restart_local) then
-        write_buffer_real32_2d => aggregator%source_data
+        contiguous_real32_2d = aggregator%source_data
+        write_buffer_real32_2d => contiguous_real32_2d
       else if (output_variable%reduction_method == "none") then
         write_buffer_real32_2d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
@@ -294,12 +342,19 @@ contains
               output_array=write_buffer_real32_2d, &
               landpt=landpt, &
               patch=patch)
-      else if (output_variable%reduction_method == "first_patch_in_grid_cell") then
+      else if (output_variable%reduction_method == "first_tile_on_cell") then
         call cable_output_reduction_buffers_associate(output_variable, write_buffer_real32_2d)
-        call first_patch_in_grid_cell( &
+        call first_tile_on_cell( &
               input_array=aggregator%aggregated_data, &
               output_array=write_buffer_real32_2d, &
               landpt=landpt)
+      else if (output_variable%reduction_method == "dominant_tile") then
+        call cable_output_reduction_buffers_associate(output_variable, write_buffer_real32_2d)
+        call dominant_tile( &
+              input_array=aggregator%aggregated_data, &
+              output_array=write_buffer_real32_2d, &
+              landpt=landpt, &
+              patch=patch)
       else
         call cable_abort("Invalid reduction method", __FILE__, __LINE__)
       end if
@@ -324,7 +379,8 @@ contains
       end if
     type is (aggregator_real32_3d_t)
       if (restart_local) then
-        write_buffer_real32_3d => aggregator%source_data
+        contiguous_real32_3d = aggregator%source_data
+        write_buffer_real32_3d => contiguous_real32_3d
       else if (output_variable%reduction_method == "none") then
         write_buffer_real32_3d => aggregator%aggregated_data
       else if (output_variable%reduction_method == "grid_cell_average") then
@@ -334,12 +390,19 @@ contains
               output_array=write_buffer_real32_3d, &
               landpt=landpt, &
               patch=patch)
-      else if (output_variable%reduction_method == "first_patch_in_grid_cell") then
+      else if (output_variable%reduction_method == "first_tile_on_cell") then
         call cable_output_reduction_buffers_associate(output_variable, write_buffer_real32_3d)
-        call first_patch_in_grid_cell( &
+        call first_tile_on_cell( &
               input_array=aggregator%aggregated_data, &
               output_array=write_buffer_real32_3d, &
               landpt=landpt)
+      else if (output_variable%reduction_method == "dominant_tile") then
+        call cable_output_reduction_buffers_associate(output_variable, write_buffer_real32_3d)
+        call dominant_tile( &
+              input_array=aggregator%aggregated_data, &
+              output_array=write_buffer_real32_3d, &
+              landpt=landpt, &
+              patch=patch)
       else
         call cable_abort("Invalid reduction method", __FILE__, __LINE__)
       end if
@@ -405,7 +468,8 @@ contains
         end if
         return
 #else
-        write_buffer_real64_1d => aggregator%source_data
+        contiguous_real64_1d = aggregator%source_data
+        write_buffer_real64_1d => contiguous_real64_1d
 #endif
       else if (output_variable%reduction_method == "none") then
         write_buffer_real64_1d => aggregator%aggregated_data
@@ -416,12 +480,19 @@ contains
               output_array=write_buffer_real64_1d, &
               landpt=landpt, &
               patch=patch)
-      else if (output_variable%reduction_method == "first_patch_in_grid_cell") then
+      else if (output_variable%reduction_method == "first_tile_on_cell") then
         call cable_output_reduction_buffers_associate(output_variable, write_buffer_real64_1d)
-        call first_patch_in_grid_cell( &
+        call first_tile_on_cell( &
               input_array=aggregator%aggregated_data, &
               output_array=write_buffer_real64_1d, &
               landpt=landpt)
+      else if (output_variable%reduction_method == "dominant_tile") then
+        call cable_output_reduction_buffers_associate(output_variable, write_buffer_real64_1d)
+        call dominant_tile( &
+              input_array=aggregator%aggregated_data, &
+              output_array=write_buffer_real64_1d, &
+              landpt=landpt, &
+              patch=patch)
       else
         call cable_abort("Invalid reduction method", __FILE__, __LINE__)
       end if
@@ -464,7 +535,8 @@ contains
         end if
         return
 #else
-        write_buffer_real64_2d => aggregator%source_data
+        contiguous_real64_2d = aggregator%source_data
+        write_buffer_real64_2d => contiguous_real64_2d
 #endif
       else if (output_variable%reduction_method == "none") then
         write_buffer_real64_2d => aggregator%aggregated_data
@@ -475,12 +547,19 @@ contains
               output_array=write_buffer_real64_2d, &
               landpt=landpt, &
               patch=patch)
-      else if (output_variable%reduction_method == "first_patch_in_grid_cell") then
+      else if (output_variable%reduction_method == "first_tile_on_cell") then
         call cable_output_reduction_buffers_associate(output_variable, write_buffer_real64_2d)
-        call first_patch_in_grid_cell( &
+        call first_tile_on_cell( &
               input_array=aggregator%aggregated_data, &
               output_array=write_buffer_real64_2d, &
               landpt=landpt)
+      else if (output_variable%reduction_method == "dominant_tile") then
+        call cable_output_reduction_buffers_associate(output_variable, write_buffer_real64_2d)
+        call dominant_tile( &
+              input_array=aggregator%aggregated_data, &
+              output_array=write_buffer_real64_2d, &
+              landpt=landpt, &
+              patch=patch)
       else
         call cable_abort("Invalid reduction method", __FILE__, __LINE__)
       end if
@@ -523,7 +602,8 @@ contains
         end if
         return
 #else
-        write_buffer_real64_3d => aggregator%source_data
+        contiguous_real64_3d = aggregator%source_data
+        write_buffer_real64_3d => contiguous_real64_3d
 #endif
       else if (output_variable%reduction_method == "none") then
         write_buffer_real64_3d => aggregator%aggregated_data
@@ -534,12 +614,19 @@ contains
               output_array=write_buffer_real64_3d, &
               landpt=landpt, &
               patch=patch)
-      else if (output_variable%reduction_method == "first_patch_in_grid_cell") then
+      else if (output_variable%reduction_method == "first_tile_on_cell") then
         call cable_output_reduction_buffers_associate(output_variable, write_buffer_real64_3d)
-        call first_patch_in_grid_cell( &
+        call first_tile_on_cell( &
               input_array=aggregator%aggregated_data, &
               output_array=write_buffer_real64_3d, &
               landpt=landpt)
+      else if (output_variable%reduction_method == "dominant_tile") then
+        call cable_output_reduction_buffers_associate(output_variable, write_buffer_real64_3d)
+        call dominant_tile( &
+              input_array=aggregator%aggregated_data, &
+              output_array=write_buffer_real64_3d, &
+              landpt=landpt, &
+              patch=patch)
       else
         call cable_abort("Invalid reduction method", __FILE__, __LINE__)
       end if
