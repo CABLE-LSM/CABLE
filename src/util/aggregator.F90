@@ -20,7 +20,18 @@ module aggregator_mod
   ! value. The source data array argument must be an allocated pointer or
   ! allocatable array. The source data array argument is typically a CABLE working
   ! variable whos memory remains allocated throughout the duration of the
-  ! simulation. Aggregator instances can be represented using a polymorphic
+  ! simulation.
+  !
+  ! Do not pass one component of an array of structures, such as `patch(:)%frac`,
+  ! to [[new_aggregator]]. The compiler may pass a temporary copy, which leaves
+  ! the aggregator pointing at freed memory. Associate the pointer directly
+  ! instead, `aggregator%source_data => patch(:)%frac`, where `patch` has the
+  ! `target` or `pointer` attribute. Because such data is not contiguous, copy it
+  ! before passing it whole to another procedure: gfortran 13 otherwise reads the
+  ! wrong elements. This applies to arrays of any rank. The range checks and the
+  ! writing of restart files in the output module already make this copy.
+  !
+  ! Aggregator instances can be represented using a polymorphic
   ! `aggregator_t` type or a concrete type corresponding to the data type and rank
   ! of the source data array (e.g., `aggregator_real32_2d_t` for a 2D 32-bit real
   ! source data array). For example:
